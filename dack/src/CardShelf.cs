@@ -21,6 +21,8 @@ public partial class CardShelf : VBoxContainer
 
     public event Action<CardDefinition>? Activated;
     public event Action<CardDefinition>? Forked;
+    public event Action? CardDragStarted;
+    public event Action? CardDragEnded;
 
     public CardShelf(string title, IEnumerable<CardDefinition> definitions)
     {
@@ -119,6 +121,8 @@ public partial class CardShelf : VBoxContainer
             card.DuplicateRequested += _ => ActivateDefinition(definition);
             card.ForkRequested += _ => ForkDefinition(definition);
             card.FavoriteRequested += _ => ToggleFavorite(definition);
+            card.DragStarted += () => CardDragStarted?.Invoke();
+            card.DragEnded += () => CardDragEnded?.Invoke();
             _cards.AddChild(card);
             count++;
         }

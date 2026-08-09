@@ -31,6 +31,7 @@ public partial class BrickbatOverlay : Control
     private double _laserFlashSeconds;
     private double _laserDelaySeconds = -1;
     private double _multiballCooldownSeconds;
+    private double _debrisSweepSeconds;
     private string? _destructionTranscriptPath;
     private int _destructionSequence;
     private DateTime _roundStartedUtc;
@@ -226,6 +227,7 @@ public partial class BrickbatOverlay : Control
         _laserFlashSeconds = 0;
         _laserDelaySeconds = -1;
         _multiballCooldownSeconds = 0;
+        _debrisSweepSeconds = 0;
         UpdatePaddle();
         _initialized = true;
         QueueRedraw();
@@ -262,9 +264,14 @@ public partial class BrickbatOverlay : Control
             return;
 
         Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
+        _debrisSweepSeconds += delta;
+        bool sweepDebris = _debrisSweepSeconds >= 0.10;
+        if (sweepDebris)
+            _debrisSweepSeconds %= 0.10;
         for (int ballIndex = _ballPositions.Count - 1; ballIndex >= 0; ballIndex--)
         {
-            Vector2 ballPosition = _ballPositions[ballIndex] + _ballVelocities[ballIndex] * delta;
+            Vector2 previousBallPosition = _ballPositions[ballIndex];
+            Vector2 ballPosition = previousBallPosition + _ballVelocities[ballIndex] * delta;
             Vector2 ballVelocity = _ballVelocities[ballIndex];
 
             if (ballPosition.X <= bounds.Position.X + 5f)
@@ -312,6 +319,13 @@ public partial class BrickbatOverlay : Control
                     BounceFrom(_bricks[hitTargetIndex].Bounds, ref ballPosition, ref ballVelocity);
 
                 HitBrick(hitTargetIndex, ballPosition);
+            }
+
+            if (sweepDebris)
+            {
+                Rect2 previousBall = new(previousBallPosition - new Vector2(8f, 8f), new Vector2(16f, 16f));
+                Rect2 currentBall = new(ballPosition - new Vector2(8f, 8f), new Vector2(16f, 16f));
+                Playfield?.SweepDocumentDebris(previousBall.Merge(currentBall).Grow(3f));
             }
 
             _ballPositions[ballIndex] = ballPosition;
@@ -482,21 +496,21 @@ public partial class BrickbatOverlay : Control
     {
         if (_recentDestroyedWords.Count == 0)
         {
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), "FOUND POEM  0/7", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#8A97A5"));
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), "FOUND POEM  0/7", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#8A97A5"));
             return;
         }
 
         if (_recentDestroyedWords.Count < 7)
         {
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count}/7", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FF2BD6"));
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174), string.Join("  ", WordsInReadingOrder()), HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FFF0A8"));
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count}/7", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FF2BD6"));
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174), string.Join("  ", WordsInReadingOrder()), HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FFF0A8"));
             return;
         }
 
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count} WORDS", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FF2BD6"));
+        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count} WORDS", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FF2BD6"));
         string[] lines = BuildFoundPoemLines();
         for (int i = 0; i < lines.Length; i++)
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174 + i * 17), lines[i], HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FFF0A8"));
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174 + i * 17), lines[i], HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FFF0A8"));
     }
 
     private string[] BuildFoundPoemLines()

@@ -16,6 +16,13 @@ public readonly record struct CloneMutationResult(Rect2I DirtyBounds, int Region
 /// </summary>
 public static class WorkingCloneMutationService
 {
+    private static readonly Vector2I[] DebrisNeighbors =
+    [
+        new(-1, -1), new(0, -1), new(1, -1),
+        new(-1, 0),              new(1, 0),
+        new(-1, 1),  new(0, 1),  new(1, 1)
+    ];
+
     public static CloneMutationResult Erase(CapturedPageFrame frame, AnalysisRegion targetRegion)
     {
         Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
@@ -104,6 +111,106 @@ public static class WorkingCloneMutationService
         }
 
         return new CloneMutationResult(dirty, glyphs.Length, pixelsChanged);
+    }
+
+    /// <summary>
+    /// Removes only tiny, disconnected remnants of analyzed source ink. Active
+    /// words and recognized visual objects are hard protection masks, and a
+    /// component touching the sweep edge is retained because it may continue
+    /// outside the inspected area. This makes the operation safe enough for a
+    /// small, intermittent Brickbat sweep instead of a costly full-page pass.
+    /// </summary>
+    public static CloneMutationResult EraseSmallDebris(
+        CapturedPageFrame frame,
+        Rect2I requestedBounds,
+        int maximumComponentPixels = 10)
+    {
+        Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
+        Rect2I bounds = requestedBounds.Intersection(imageBounds);
+        if (bounds.Size.X < 3 || bounds.Size.Y < 3 || maximumComponentPixels < 1)
+            return CloneMutationResult.None;
+
+        AnalysisRegion[] protectedRegions = frame.Analysis.Query(bounds)
+            .Where(region => frame.RegionState.IsActive(region.Id)
+                && region.Kind is AnalysisRegionKind.Word
+                    or AnalysisRegionKind.UiObject
+                    or AnalysisRegionKind.VisualElement
+                    or AnalysisRegionKind.BonusAnchor)
+            .ToArray();
+        bool[] visited = new bool[bounds.Size.X * bounds.Size.Y];
+        int changed = 0;
+        Rect2I dirty = new();
+
+        for (int y = bounds.Position.Y; y < bounds.End.Y; y++)
+        {
+            for (int x = bounds.Position.X; x < bounds.End.X; x++)
+            {
+                Vector2I start = new(x, y);
+                int localIndex = (y - bounds.Position.Y) * bounds.Size.X + x - bounds.Position.X;
+                if (visited[localIndex] || !IsDebrisCandidate(frame, start, protectedRegions))
+                    continue;
+
+                List<Vector2I> component = [];
+                Queue<Vector2I> pending = new();
+                pending.Enqueue(start);
+                visited[localIndex] = true;
+                bool touchesSweepEdge = false;
+
+                while (pending.Count > 0)
+                {
+                    Vector2I pixel = pending.Dequeue();
+                    component.Add(pixel);
+                    touchesSweepEdge |= pixel.X == bounds.Position.X || pixel.X == bounds.End.X - 1
+                        || pixel.Y == bounds.Position.Y || pixel.Y == bounds.End.Y - 1;
+
+                    foreach (Vector2I offset in DebrisNeighbors)
+                    {
+                        Vector2I neighbor = pixel + offset;
+                        if (!bounds.HasPoint(neighbor))
+                            continue;
+                        int neighborIndex = (neighbor.Y - bounds.Position.Y) * bounds.Size.X
+                            + neighbor.X - bounds.Position.X;
+                        if (visited[neighborIndex])
+                            continue;
+                        visited[neighborIndex] = true;
+                        if (IsDebrisCandidate(frame, neighbor, protectedRegions))
+                            pending.Enqueue(neighbor);
+                    }
+                }
+
+                if (touchesSweepEdge || component.Count > maximumComponentPixels)
+                    continue;
+
+                int minX = component.Min(pixel => pixel.X);
+                int minY = component.Min(pixel => pixel.Y);
+                int maxX = component.Max(pixel => pixel.X);
+                int maxY = component.Max(pixel => pixel.Y);
+                Rect2I componentBounds = new(minX, minY, maxX - minX + 1, maxY - minY + 1);
+                Color background = EstimateLocalBackground(frame, componentBounds);
+                foreach (Vector2I pixel in component)
+                {
+                    frame.Image.SetPixelv(pixel, background);
+                    changed++;
+                }
+                dirty = Union(dirty, componentBounds);
+            }
+        }
+
+        return changed == 0 ? CloneMutationResult.None : new CloneMutationResult(dirty, 0, changed);
+    }
+
+    private static bool IsDebrisCandidate(
+        CapturedPageFrame frame,
+        Vector2I pixel,
+        IReadOnlyList<AnalysisRegion> protectedRegions)
+    {
+        if (protectedRegions.Any(region => region.Bounds.HasPoint(pixel)))
+            return false;
+        if (frame.Analysis.InkAt(pixel.X, pixel.Y) < 4)
+            return false;
+
+        Color background = frame.Analysis.Background.At(pixel.X, pixel.Y);
+        return ColorDistance(frame.Image.GetPixelv(pixel), background) >= 0.018f;
     }
 
     private static int RestoreAnalyzedInk(CapturedPageFrame frame, Rect2I bounds)

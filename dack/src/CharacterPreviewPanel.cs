@@ -98,7 +98,7 @@ public partial class CharacterPreviewPanel : Control
         string frameText = _previewFrames is { Length: > 0 } && frameIndex >= 0 ? $"  //  frame {frameIndex + 1}/{_previewFrames.Length}" : "";
         DrawString(ThemeDB.FallbackFont, new Vector2(14, 22), $"{actorName}  //  {_previewTitle}{frameText}", HorizontalAlignment.Left, Size.X - 28f, 14, TitleColor);
         DrawLine(new Vector2(18, Size.Y - 14f), new Vector2(Size.X - 18f, Size.Y - 14f), new Color("#202A34", 0.20f), 1.2f);
-        DrawSpriteShadow(frame.Texture, frame.SourceRegion, drawPosition, drawSize);
+        DrawSpriteShadow(frame.Texture, frame.SourceRegion, drawPosition, drawSize, _actor?.FacingRight ?? true);
 
         if (_actor is not null && !_actor.FacingRight)
             DrawSetTransform(new Vector2(Size.X, 0), 0, new Vector2(-1, 1));
@@ -107,12 +107,14 @@ public partial class CharacterPreviewPanel : Control
         DrawSetTransform(Vector2.Zero, 0, Vector2.One);
     }
 
-    private void DrawSpriteShadow(Texture2D texture, Rect2 sourceRegion, Vector2 drawPosition, Vector2 drawSize)
+    private void DrawSpriteShadow(Texture2D texture, Rect2 sourceRegion, Vector2 drawPosition, Vector2 drawSize, bool facingRight)
     {
-        Vector2 baseCenter = drawPosition + new Vector2(drawSize.X * 0.5f, drawSize.Y * 0.94f);
+        Vector2 baseCenter = drawPosition + new Vector2(drawSize.X * 0.5f, drawSize.Y * 0.91f);
         Vector2 shadowSize = new(drawSize.X * 0.82f, Mathf.Max(4f, drawSize.Y * 0.20f));
         Rect2 shadowRect = new(new Vector2(-shadowSize.X * 0.5f, -shadowSize.Y * 0.5f), shadowSize);
-        DrawSetTransform(baseCenter + new Vector2(drawSize.X * 0.10f, Mathf.Max(5f, drawSize.Y * 0.08f)), Mathf.DegToRad(-7f), new Vector2(1.08f, 0.72f));
+        Vector2 shadowOffset = new(-drawSize.X * 0.08f, -Mathf.Max(1f, drawSize.Y * 0.025f));
+        float facingScale = facingRight ? 1.08f : -1.08f;
+        DrawSetTransform(baseCenter + shadowOffset, Mathf.DegToRad(-7f), new Vector2(facingScale, 0.72f));
         DrawTextureRectRegion(texture, shadowRect, sourceRegion, new Color(0.08f, 0.09f, 0.10f, 0.26f));
         DrawSetTransform(Vector2.Zero, 0, Vector2.One);
     }

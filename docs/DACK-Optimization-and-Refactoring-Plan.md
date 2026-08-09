@@ -588,6 +588,7 @@ Work may proceed in thin vertical slices, but R0 observability/fixtures, the can
 - selection/drag/resize/Inspector edits survive test play;
 - repeated shelf placement creates multiple same-type actors/objects at separated initial positions and preserves them through save/load;
 - Platformer can start, reach a goal, die by named cause, and reload;
+- every player profile remains bound to its current physics position through Jump/Fall/Land transitions; the Knight jump-origin regression is the initial fixture for the shared frame-origin and foot-baseline audit;
 - Brickbat respects three-ball reserves, letter/word deletion, and cooldowns;
 - Pinball launches, flips, clears text, and exits cleanly;
 - actors remain animated in every playset where they are visible;

@@ -7,6 +7,12 @@
 # License-pending assets used only for local evaluation
 /dack/assets/quarantine/
 
+# Local screen captures, generated working Snapshots, OCR/debug transcripts
+/Screenshot *.png
+/Screenshot *.jpg
+/Screenshot *.jpeg
+/dack/snapshots/
+
 # Godot-generated project state
 **/.godot/
 **/.import/

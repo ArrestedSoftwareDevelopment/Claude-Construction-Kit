@@ -1594,6 +1594,7 @@ public sealed class SpriteAnimationSet
         int rows = Mathf.Max(1, sheet.GetHeight() / frameSize);
         ImageTexture texture = ImageTexture.CreateFromImage(sheet);
         Vector2 displaySize = new(frameSize, frameSize);
+        int groundedSourceHeight = FindSharedGridFootBaseline(sheet, frameSize, columns, rows);
 
         for (int row = 0; row < rows; row++)
         {
@@ -1603,9 +1604,48 @@ public sealed class SpriteAnimationSet
                 if (IsTransparentFrame(sheet, source))
                     continue;
 
-                frames.Add(new SpriteFrame(texture, new Rect2(source.Position, source.Size), displaySize));
+                // Keep the full, stable animation canvas for scaling, but do not draw the
+                // shared transparent strip beneath the actors. ActorView bottom-aligns the
+                // source region to its collision body; leaving this padding in the region
+                // makes visible feet hover above an otherwise correct text-floor collision.
+                // A baseline shared by the whole strip preserves raised feet and gait bounce.
+                Rect2 groundedSource = new(source.Position, new Vector2(frameSize, groundedSourceHeight));
+                frames.Add(new SpriteFrame(texture, groundedSource, displaySize));
             }
         }
+    }
+
+    private static int FindSharedGridFootBaseline(Image sheet, int frameSize, int columns, int rows)
+    {
+        int bottomExclusive = 1;
+        for (int row = 0; row < rows; row++)
+        {
+            for (int column = 0; column < columns; column++)
+            {
+                int originX = column * frameSize;
+                int originY = row * frameSize;
+                for (int localY = frameSize - 1; localY >= 0; localY--)
+                {
+                    bool rowHasInk = false;
+                    for (int localX = 0; localX < frameSize; localX++)
+                    {
+                        if (sheet.GetPixel(originX + localX, originY + localY).A <= 0.03f)
+                            continue;
+
+                        rowHasInk = true;
+                        break;
+                    }
+
+                    if (!rowHasInk)
+                        continue;
+
+                    bottomExclusive = Mathf.Max(bottomExclusive, localY + 1);
+                    break;
+                }
+            }
+        }
+
+        return Mathf.Clamp(bottomExclusive, 1, frameSize);
     }
 
     private static void AppendHorizontalStripFrames(

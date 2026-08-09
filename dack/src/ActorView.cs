@@ -112,6 +112,8 @@ public partial class ActorView : Control
     public event Action<ActorView>? SelectionRequested;
     public event Action<ActorView>? InspectionRequested;
     public event Action<ActorView>? PlacementChanged;
+    public event Action? DragStarted;
+    public event Action? DragEnded;
 
     public override void _Ready()
     {
@@ -155,6 +157,7 @@ public partial class ActorView : Control
             {
                 _dragging = true;
                 ManualPlacement = true;
+                DragStarted?.Invoke();
             }
 
             AcceptEvent();
@@ -168,7 +171,10 @@ public partial class ActorView : Control
             if (CanDragInEditor)
                 HomePosition = Position;
             if (wasDragging && CanDragInEditor)
+            {
                 PlacementChanged?.Invoke(this);
+                DragEnded?.Invoke();
+            }
             AcceptEvent();
         }
         else if (inputEvent is InputEventMouseMotion motion && _dragging && CanDragInEditor)
@@ -283,12 +289,13 @@ public partial class ActorView : Control
         if (!ShadowEnabled || drawSize.X <= 0 || drawSize.Y <= 0)
             return;
 
-        Vector2 baseCenter = drawPosition + new Vector2(drawSize.X * 0.5f, drawSize.Y * 0.94f);
+        Vector2 baseCenter = drawPosition + new Vector2(drawSize.X * 0.5f, drawSize.Y * 0.91f);
         Vector2 shadowSize = new(drawSize.X * 0.82f, Mathf.Max(3f, drawSize.Y * 0.22f));
-        Vector2 shadowOffset = new(drawSize.X * 0.10f, Mathf.Max(4f, drawSize.Y * 0.08f));
+        Vector2 shadowOffset = new(-drawSize.X * 0.08f, -Mathf.Max(1f, drawSize.Y * 0.025f));
         Rect2 shadowRect = new(new Vector2(-shadowSize.X * 0.5f, -shadowSize.Y * 0.5f), shadowSize);
 
-        DrawSetTransform(baseCenter + shadowOffset, Mathf.DegToRad(-7f), new Vector2(1.08f, 0.72f));
+        float facingScale = FacingRight ? 1.08f : -1.08f;
+        DrawSetTransform(baseCenter + shadowOffset, Mathf.DegToRad(-7f), new Vector2(facingScale, 0.72f));
         DrawTextureRectRegion(texture, shadowRect, sourceRegion, SpriteShadowModulate);
         DrawSetTransform(Vector2.Zero, 0, Vector2.One);
     }

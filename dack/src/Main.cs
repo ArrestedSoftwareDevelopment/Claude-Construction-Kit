@@ -58,6 +58,7 @@ public partial class Main : Control
     private TextureRect _launchLogo = null!;
     private Label _launchHint = null!;
     private PanelContainer _cockpit = null!;
+    private Window? _cockpitWindow;
     private TabContainer _cockpitTabs = null!;
     private Control _platformerPanel = null!;
     private Control _brickbatPanel = null!;
@@ -170,6 +171,12 @@ public partial class Main : Control
     private bool _editorMode = true;
     private bool _simulationFrozen = true;
     private bool _simulationStopped;
+    private bool _dualMonitorLayout;
+    private bool _cockpitHiddenForDrag;
+    private bool _restoreCockpitAfterDrag;
+    private int _singleMonitorScreen;
+    private int _editorMonitorScreen;
+    private int _playfieldMonitorScreen;
 
     private const int FileOpenCommand = 1;
     private const int FileSaveCommand = 2;
@@ -232,6 +239,10 @@ public partial class Main : Control
         _elapsed += delta;
         _playfield.ElapsedSeconds = (float)_elapsed;
         UpdateLaunchScreen((float)delta);
+        if (_dualMonitorLayout && DisplayServer.GetScreenCount() < 2)
+            DisableDualMonitorLayout("Second monitor disconnected; returned to the single-monitor layout.");
+        if (_cockpitHiddenForDrag && !Input.IsMouseButtonPressed(MouseButton.Left))
+            EndPlayfieldRevealForDrag();
         if (_cockpit is not null && _cockpit.Visible)
         {
             FitCockpitToViewport();
@@ -275,6 +286,22 @@ public partial class Main : Control
         {
             DismissLaunchScreen();
             ToggleBossMode();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey resetKey
+                 && resetKey.Pressed
+                 && !resetKey.Echo
+                 && resetKey.Keycode == Key.R
+                 && !resetKey.CtrlPressed
+                 && !resetKey.AltPressed
+                 && !resetKey.ShiftPressed
+                 && !resetKey.MetaPressed
+                 && !_editorMode
+                 && !_launchScreenActive
+                 && !_desktopParked
+                 && !IsTextEntryFocused())
+        {
+            ResetGameplayFromHotkey();
             GetViewport().SetInputAsHandled();
         }
         else if (@event is InputEventKey toolbarKey
@@ -396,6 +423,8 @@ public partial class Main : Control
         };
         _playfield.WorldObjectSelectionObjectChanged += UpdateAttributeControls;
         _playfield.WorldObjectChanged += MarkSessionDirty;
+        _playfield.ManipulationStarted += BeginPlayfieldRevealForDrag;
+        _playfield.ManipulationEnded += EndPlayfieldRevealForDrag;
         _playfield.WorldObjectInspectionRequested += selected =>
         {
             if (selected is not null)
@@ -1405,7 +1434,7 @@ public partial class Main : Control
 
         _cockpitStatus = new Label
         {
-            Text = "Esc hides cockpit  â€¢  Ctrl+Alt+B Boss Key",
+            Text = "R resets play  â€¢  Esc hides cockpit  â€¢  Ctrl+Alt+B Boss Key",
             VerticalAlignment = VerticalAlignment.Center
         };
         _cockpitStatus.AddThemeColorOverride("font_color", new Color("#AAB7C4"));
@@ -1542,6 +1571,12 @@ public partial class Main : Control
         }
     }
 
+    private bool IsTextEntryFocused()
+    {
+        Control? focusOwner = GetViewport().GuiGetFocusOwner();
+        return focusOwner is LineEdit or TextEdit;
+    }
+
     private void ShowFloatingInspector(string title, Vector2 requestedPosition, bool actorContext)
     {
         if (!_editorMode || _floatingInspector is null)
@@ -1606,7 +1641,7 @@ public partial class Main : Control
         filePopup.AddItem("Save Level", FileSaveCommand);
         filePopup.AddItem("Save Snapshot", FileSnapshotCommand);
         filePopup.AddItem("Open Snapshot Workshop…", FileSnapshotWorkshopCommand);
-        filePopup.AddItem("Reset Working Clone", FileResetCommand);
+        filePopup.AddItem("Reset Working Clone (R in Play)", FileResetCommand);
         filePopup.AddSeparator();
         filePopup.AddItem("Snapshot History", FileSnapshotHistoryCommand);
         filePopup.AddSeparator();
@@ -1781,7 +1816,7 @@ public partial class Main : Control
         snapshot.Pressed += SaveSnapshot;
         row.AddChild(snapshot);
 
-        Button reset = Button("Reset");
+        Button reset = Button("Reset (R)");
         reset.TooltipText = "Restore the working clone and reset the current game without changing families.";
         reset.Pressed += () => ConfirmSessionAction("Reset working clone", "Restore the captured Snapshot and reset the active game?", ResetSession);
         row.AddChild(reset);
@@ -2686,6 +2721,8 @@ public partial class Main : Control
     {
         CardShelf shelf = new(title, definitions);
         shelf.Activated += activate;
+        shelf.CardDragStarted += BeginPlayfieldRevealForDrag;
+        shelf.CardDragEnded += EndPlayfieldRevealForDrag;
         shelf.Forked += fork =>
         {
             MarkSessionDirty($"Forked card {fork.Title}");
@@ -3540,11 +3577,11 @@ public partial class Main : Control
         };
         understand.AddChild(clearRegionObjects);
         understand.AddChild(CockpitHeading("IMPORT REVIEW"));
-        understand.AddChild(CockpitNote("Automatic detection is a proposal. Open the full-screen Workshop to correct the native-pixel, variable-width word grid before OCR, collision, and erasure use it."));
+        understand.AddChild(CockpitNote("Open the full-screen Workshop to choose the playable application region. The native-pixel word map is registered automatically and stays out of the creator's way."));
         Button workshop = Button("Open Snapshot Workshop");
         workshop.Pressed += OpenSnapshotWorkshop;
         understand.AddChild(workshop);
-        understand.AddChild(CockpitNote("Quick assessment remains available for detector research; committed Workshop geometry is authoritative for the level."));
+        understand.AddChild(CockpitNote("Quick assessment remains available for detector research; the committed playfield boundary is authoritative for the level."));
         Button nextRegion = Button("Next Candidate");
         nextRegion.Pressed += () =>
         {
@@ -3572,9 +3609,16 @@ public partial class Main : Control
         understand.AddChild(CockpitHeading("DISPLAY LAYOUT"));
         Button probeDisplays = Button("Probe Monitors");
         probeDisplays.Pressed += ProbeDisplayLayout;
-        Button moveDisplay = Button("Move DACK To Next Monitor");
-        moveDisplay.Pressed += MoveDackToNextMonitor;
-        understand.AddChild(ButtonRow(probeDisplays, moveDisplay));
+        Button dualDisplay = Button(_dualMonitorLayout ? "Use One Monitor" : "Use Two Monitors");
+        dualDisplay.Pressed += () =>
+        {
+            if (_dualMonitorLayout)
+                DisableDualMonitorLayout("Single-monitor layout restored.");
+            else
+                EnableDualMonitorLayout();
+            dualDisplay.Text = _dualMonitorLayout ? "Use One Monitor" : "Use Two Monitors";
+        };
+        understand.AddChild(ButtonRow(probeDisplays, dualDisplay));
         return panel;
     }
 
@@ -3784,6 +3828,8 @@ public partial class Main : Control
             actor.SelectionRequested += SelectActor;
             actor.InspectionRequested += InspectActor;
             actor.PlacementChanged += changed => MarkSessionDirty($"{changed.ActorName} moved");
+            actor.DragStarted += BeginPlayfieldRevealForDrag;
+            actor.DragEnded += EndPlayfieldRevealForDrag;
             _actors.Add(actor);
             _playfield.AddChild(actor);
 
@@ -4020,6 +4066,8 @@ public partial class Main : Control
         enemy.SelectionRequested += SelectActor;
         enemy.InspectionRequested += InspectActor;
         enemy.PlacementChanged += changed => MarkSessionDirty($"{changed.ActorName} moved");
+        enemy.DragStarted += BeginPlayfieldRevealForDrag;
+        enemy.DragEnded += EndPlayfieldRevealForDrag;
         _actors.Add(enemy);
         _playfield.AddChild(enemy);
         return enemy;
@@ -5607,6 +5655,40 @@ public partial class Main : Control
         RefreshPlatformerHud();
     }
 
+    private void ResetGameplayFromHotkey()
+    {
+        _simulationStopped = false;
+        _simulationFrozen = false;
+        _desktopParked = false;
+        _playfield.ResetDocumentImage();
+        ClearPlayerShots();
+        ClearEnemyShots();
+        _impactEffects.Clear();
+        _enemyVelocities.Clear();
+        _enemyPatrolDirections.Clear();
+        foreach (ActorView enemy in _actors.Where(actor => !actor.IsPlayable))
+        {
+            enemy.Visible = true;
+            if (enemy.HomePosition != Vector2.Zero)
+                enemy.Position = enemy.HomePosition;
+        }
+        _defeatedEnemies.Clear();
+        _enemyHealth.Clear();
+        _platformerScore = 0;
+        _platformerLives = 3;
+        _platformerDeaths = 0;
+        _playerHealth = _playerMaxHealth;
+        _goalReached = false;
+        _contactInvulnerabilitySeconds = 1.25;
+        _hazardArmDelaySeconds = 1.0;
+        ResetCurrentPlayset(_playsetMode);
+        _platformerStatus = "RESET";
+        SyncEditorModeToScene();
+        RefreshCockpitStatus();
+        RefreshPlatformerHud("RESET");
+        UpdateCursorMode();
+    }
+
     private void SaveSnapshot()
     {
         string directory = GetSnapshotDirectory();
@@ -5652,9 +5734,19 @@ public partial class Main : Control
         if (_cockpit is null || _playfield is null)
             return;
 
-        Vector2 available = _playfield.Size;
+        Vector2 available = _dualMonitorLayout && _cockpitWindow is not null
+            ? _cockpitWindow.Size
+            : _playfield.Size;
         if (available.X <= 0 || available.Y <= 0)
             available = GetViewportRect().Size;
+
+        if (_dualMonitorLayout)
+        {
+            _cockpit.Position = Vector2.Zero;
+            _cockpit.Size = available;
+            _cockpit.CustomMinimumSize = Vector2.Zero;
+            return;
+        }
 
         const float edge = 8f;
         Vector2 desired = new(
@@ -5744,6 +5836,13 @@ public partial class Main : Control
         if (_player is not null)
             _player.CanDragPlayableInEditor = _editorMode && !_playfield.HasStartMarker();
 
+        if (_cockpitWindow is not null)
+            _cockpitWindow.Visible = _dualMonitorLayout
+                && (_cockpit.Visible || _snapshotWorkshop is { Visible: true })
+                && !_bossMode
+                && !_desktopParked
+                && !_launchScreenActive;
+
         RefreshUiState();
     }
 
@@ -5822,7 +5921,7 @@ public partial class Main : Control
         string authority = _editorMode ? "BUILD" : "PLAY";
         string simulation = _simulationStopped ? "STOPPED" : _editorMode || _simulationFrozen ? "FROZEN" : "RUNNING";
         string dirty = _sessionDirty ? "DIRTY" : "SAVED";
-        _cockpitStatus.Text = $"{authority}  â€¢  {simulation}  â€¢  {mode}  â€¢  {dirty}  â€¢  {_playfield.Ocr.StatusText}  â€¢  F6 build/play  â€¢  F7 freeze  â€¢  Esc cockpit";
+        _cockpitStatus.Text = $"{authority}  â€¢  {simulation}  â€¢  {mode}  â€¢  {dirty}  â€¢  {_playfield.Ocr.StatusText}  â€¢  R reset  â€¢  F6 build/play  â€¢  F7 freeze  â€¢  Esc cockpit";
 
         if (_transportModeButton is not null)
             _transportModeButton.Text = _editorMode ? "Run (F6)" : "Build (F6)";
@@ -5894,22 +5993,106 @@ public partial class Main : Control
             + "\n\nStarter path: first move this single DACK window between screens; later split Cockpit/Edit and Playfield/Preview into separate windows.";
     }
 
-    private void MoveDackToNextMonitor()
+    private void EnableDualMonitorLayout()
     {
         int screenCount = DisplayServer.GetScreenCount();
         if (screenCount <= 1)
         {
-            _inspectorText.Text = "Only one monitor detected. Dual-monitor layout will stay dormant on this machine.";
+            _inspectorText.Text = "Only one monitor is currently available. DACK will use automatic playfield reveal while dragging.";
             return;
         }
 
-        int current = DisplayServer.WindowGetCurrentScreen();
-        int next = (Mathf.Max(0, current) + 1) % screenCount;
-        Rect2I usable = DisplayServer.ScreenGetUsableRect(next);
-        DisplayServer.WindowSetCurrentScreen(next);
-        DisplayServer.WindowSetPosition(usable.Position + new Vector2I(24, 24));
-        DisplayServer.WindowSetSize(new Vector2I(Mathf.Max(960, usable.Size.X - 96), Mathf.Max(640, usable.Size.Y - 96)));
-        _inspectorText.Text = $"Moved DACK to monitor #{next}.\n\nThis proves the first dual-monitor primitive: screen enumeration + window relocation. Next step is separate editor/playfield windows.";
+        _singleMonitorScreen = Math.Max(0, DisplayServer.WindowGetCurrentScreen());
+        _editorMonitorScreen = _singleMonitorScreen;
+        _playfieldMonitorScreen = Enumerable.Range(0, screenCount)
+            .First(screen => screen != _editorMonitorScreen);
+
+        Rect2I editorUsable = DisplayServer.ScreenGetUsableRect(_editorMonitorScreen);
+        _cockpitWindow = new Window
+        {
+            Title = "DACK Cockpit",
+            Position = editorUsable.Position,
+            Size = editorUsable.Size,
+            MinSize = new Vector2I(800, 560),
+            Borderless = false,
+            Unresizable = false,
+            Transient = false,
+            Exclusive = false,
+            ForceNative = true,
+            CurrentScreen = _editorMonitorScreen,
+            Visible = false
+        };
+        _cockpitWindow.CloseRequested += () => DisableDualMonitorLayout("Cockpit window closed; returned to one monitor.");
+        AddChild(_cockpitWindow);
+
+        _cockpit.Reparent(_cockpitWindow, false);
+        if (_snapshotWorkshop is not null)
+            _snapshotWorkshop.Reparent(_cockpitWindow, false);
+        _dualMonitorLayout = true;
+        DisplayServer.WindowSetCurrentScreen(_playfieldMonitorScreen);
+        _cockpit.Visible = true;
+        _cockpitWindow.Visible = !_bossMode && !_desktopParked;
+        FitCockpitToViewport();
+        SyncEditorModeToScene();
+        _inspectorText.Text = $"Two-monitor layout active.\n\nCockpit: monitor #{_editorMonitorScreen}.\nPlayfield: monitor #{_playfieldMonitorScreen}.\n\nBoth windows share one level, selection, simulation, and working clone.";
+    }
+
+    private void DisableDualMonitorLayout(string status)
+    {
+        if (!_dualMonitorLayout)
+            return;
+
+        bool cockpitWasVisible = _cockpit.Visible;
+        _dualMonitorLayout = false;
+        _cockpitHiddenForDrag = false;
+        _restoreCockpitAfterDrag = false;
+        _cockpit.Reparent(_playfield, false);
+        if (_snapshotWorkshop is not null)
+            _snapshotWorkshop.Reparent(this, false);
+        if (_cockpitWindow is not null)
+        {
+            _cockpitWindow.Visible = false;
+            _cockpitWindow.QueueFree();
+            _cockpitWindow = null;
+        }
+
+        DisplayServer.WindowSetCurrentScreen(Math.Clamp(_singleMonitorScreen, 0, Math.Max(0, DisplayServer.GetScreenCount() - 1)));
+        _cockpit.Visible = cockpitWasVisible;
+        FitCockpitToViewport();
+        SyncEditorModeToScene();
+        _inspectorText.Text = status;
+    }
+
+    private void BeginPlayfieldRevealForDrag()
+    {
+        if (_dualMonitorLayout || _cockpitHiddenForDrag || _cockpit is null || !_cockpit.Visible)
+            return;
+
+        _restoreCockpitAfterDrag = true;
+        _cockpitHiddenForDrag = true;
+        _cockpit.Visible = false;
+        if (_floatingInspector is not null)
+            _floatingInspector.Visible = false;
+        _brickbatOverlay.HudEditable = false;
+        _playfield.QueueRedraw();
+        UpdateCursorMode();
+    }
+
+    private void EndPlayfieldRevealForDrag()
+    {
+        if (!_cockpitHiddenForDrag)
+            return;
+
+        _cockpitHiddenForDrag = false;
+        if (_restoreCockpitAfterDrag && !_bossMode && !_desktopParked)
+        {
+            _cockpit.Visible = true;
+            FitCockpitToViewport();
+        }
+        _restoreCockpitAfterDrag = false;
+        SyncEditorModeToScene();
+        RefreshCockpitStatus();
+        UpdateCursorMode();
     }
 
     private void SetPlaysetMode(PlaysetMode mode)
@@ -7720,7 +7903,7 @@ public partial class Main : Control
             _snapshotWorkshop = new SnapshotWorkshop { Visible = false };
             _snapshotWorkshop.CloseRequested += CloseSnapshotWorkshop;
             _snapshotWorkshop.CommitRequested += CommitSnapshotWorkshop;
-            AddChild(_snapshotWorkshop);
+            (_dualMonitorLayout && _cockpitWindow is not null ? (Node)_cockpitWindow : this).AddChild(_snapshotWorkshop);
             _snapshotWorkshop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         }
 
@@ -7731,6 +7914,7 @@ public partial class Main : Control
             _cockpit.Visible = false;
         if (_floatingInspector is not null)
             _floatingInspector.Visible = false;
+        SyncEditorModeToScene();
         Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
@@ -7740,6 +7924,7 @@ public partial class Main : Control
             _snapshotWorkshop.Visible = false;
         if (_cockpit is not null)
             _cockpit.Visible = true;
+        SyncEditorModeToScene();
         Input.MouseMode = Input.MouseModeEnum.Visible;
         RefreshCockpitStatus();
     }
@@ -7748,7 +7933,7 @@ public partial class Main : Control
     {
         if (!_playfield.ApplyConfirmedWordRegions(commit.ApplicationBoundary, commit.Words))
         {
-            _inspectorText.Text = "The corrected word grid could not be committed. Keep at least one valid cell and try again.";
+            _inspectorText.Text = "The Snapshot region could not be committed because it contains no usable registered words. Adjust the boundary or refresh the analysis and try again.";
             return;
         }
 
@@ -7756,8 +7941,8 @@ public partial class Main : Control
         _brickbatOverlay?.ResetGame();
         _pinballOverlay?.ResetGame();
         RefreshPlayfieldProfile();
-        MarkSessionDirty($"Committed {commit.Words.Count} Snapshot Workshop word cells");
-        _inspectorText.Text = $"Snapshot Workshop committed {commit.Words.Count} creator-confirmed word cells.\n\nOCR cache was refreshed. Brickbat collision, word erasure, and structured labels now share the corrected native-coordinate mesh. The original screenshot was not changed.";
+        MarkSessionDirty($"Committed Snapshot playfield region with {commit.Words.Count} registered words");
+        _inspectorText.Text = $"Snapshot Workshop committed the playfield boundary and {commit.Words.Count} automatically registered words.\n\nOCR cache was refreshed. Brickbat collision, word erasure, and structured labels share the same hidden native-coordinate map. The original screenshot was not changed.";
     }
 
     private void PromoteAnalyzedRegion(AnalysisRegionKind kind, string label)

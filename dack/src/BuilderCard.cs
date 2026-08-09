@@ -19,6 +19,8 @@ public partial class BuilderCard : PanelContainer
     public event Action<BuilderCard>? DuplicateRequested;
     public event Action<BuilderCard>? ForkRequested;
     public event Action<BuilderCard>? FavoriteRequested;
+    public event Action? DragStarted;
+    public event Action? DragEnded;
 
     public BuilderCard(string cardKind, string cardId, string title, string subtitle, string details)
         : this(new CardDefinition(cardKind, cardId, title, subtitle, details, "Cards", "Project catalog", "Review", "Local", [], PrimaryAction: "Apply"))
@@ -130,6 +132,7 @@ public partial class BuilderCard : PanelContainer
         preview.AddChild(margin);
         margin.AddChild(Text($"Dragging: {CardTitle}", "#202A34", 13));
         SetDragPreview(preview);
+        DragStarted?.Invoke();
 
         Dictionary data = new()
         {
@@ -139,6 +142,12 @@ public partial class BuilderCard : PanelContainer
             ["dackCardTitle"] = CardTitle
         };
         return data;
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationDragEnd)
+            DragEnded?.Invoke();
     }
 
     private static Button SmallButton(string text)

@@ -581,6 +581,10 @@ Release smoke tests cover keyboard-only, Narrator and NVDA where practical, Magn
 
 ## Two-monitor layout
 
+The first executable Editor + Preview slice now promotes the earlier display probe into a real second Godot `Window`. **Use Two Monitors** keeps the Cockpit on the monitor where the creator invoked it and moves the existing root playfield window to another detected monitor. The Cockpit is reparented rather than copied, so the layout still has one level, one simulation tick, one selection, one OCR/clone state, and one command history. Closing the Cockpit window or losing the second monitor reparents it into the surviving playfield window automatically. Snapshot Workshop follows the Cockpit window; further editor-owned surfaces such as the complete Sprite Studio window remain part of the broader shell refactor.
+
+The corresponding one-monitor fallback is **drag-to-reveal**. Starting a shelf-card drag or direct manipulation of an actor, world object, endpoint, or transformable source region temporarily hides the Cockpit without changing Build authority or simulation state. The native playfield remains fully visible until the left button is released or the drag is cancelled, at which point the Cockpit returns. A global release check prevents an off-object mouse-up from stranding the editor. This behavior is disabled in the two-monitor layout because the playfield is already continuously visible.
+
 ### Work + Clone
 
 Monitor A keeps the live document/desktop usable. Monitor B shows the DACK clone and playfield.

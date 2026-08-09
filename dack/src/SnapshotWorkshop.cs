@@ -9,7 +9,8 @@ public sealed record SnapshotWorkshopCommit(Rect2I ApplicationBoundary, IReadOnl
 
 /// <summary>
 /// A full-screen, derived view of an immutable Snapshot. It edits only native-
-/// coordinate intake rectangles. Committing produces creator-confirmed guides;
+/// coordinate intake regions. Automatic word registration remains an internal
+/// analysis layer; committing produces creator-confirmed boundary guides;
 /// it never repaints or resizes the source image.
 /// </summary>
 public partial class SnapshotWorkshop : Control
@@ -78,35 +79,16 @@ public partial class SnapshotWorkshop : Control
         toolColumn.AddThemeConstantOverride("separation", 8);
         toolsMargin.AddChild(toolColumn);
 
-        toolColumn.AddChild(Label("WORD GRID", 16, "#202A34"));
+        toolColumn.AddChild(Label("PLAYFIELD REGION", 16, "#202A34"));
         toolColumn.AddChild(Note(
-            "Automatic variable-width cells are proposals. Correct them here, then commit one shared grid for gameplay, OCR, and erasure."));
-        toolColumn.AddChild(ActionButton("Select / Move", () => _canvas.Mode = WorkshopEditMode.Select));
-        toolColumn.AddChild(ActionButton("Move Grid Points", () => _canvas.Mode = WorkshopEditMode.MovePoint));
-        toolColumn.AddChild(ActionButton("Adjust Application Boundary", () => _canvas.Mode = WorkshopEditMode.ApplicationBoundary));
-        toolColumn.AddChild(ActionButton("Draw New Word", () => _canvas.Mode = WorkshopEditMode.AddWord));
-        toolColumn.AddChild(ActionButton("Split At Click", () => _canvas.Mode = WorkshopEditMode.SplitWord));
-        toolColumn.AddChild(ActionButton("Merge With Right Neighbor", _canvas.MergeSelectedRight));
-        toolColumn.AddChild(ActionButton("Delete Selected", _canvas.DeleteSelected));
-        toolColumn.AddChild(ActionButton("Reset Automatic Proposals", ResetProposals));
-
-        toolColumn.AddChild(Label("GRID LEGEND", 13, "#4C5965"));
-        toolColumn.AddChild(Note("Cyan = variable-width word grid  •  Magenta = selected cell  •  Yellow = resize handle"));
-        toolColumn.AddChild(Note("Only horizontal row lines and vertical word separators are drawn. Structural regions belong to a separate review tool."));
-
-        HSeparator separator = new();
-        toolColumn.AddChild(separator);
-        toolColumn.AddChild(Label("SELECTED WORD CELL", 13, "#4C5965"));
-        _selection.Text = "Click a word cell to inspect it.";
-        _selection.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        _selection.AddThemeColorOverride("font_color", new Color("#202A34"));
-        toolColumn.AddChild(_selection);
+            "Drag the orange corners to choose the part of the captured application that belongs to the game. Word registration, OCR, collision, and erasure are automatic and remain hidden."));
+        toolColumn.AddChild(ActionButton("Adjust Playfield Boundary", () => _canvas.Mode = WorkshopEditMode.ApplicationBoundary));
         toolColumn.AddChild(Note(
-            "Drag the cell to move it. Drag its yellow corner to resize. Arrow keys nudge one source pixel; Shift + arrows resize."));
+            "Creator-drawn gameplay regions will live on this layer without exposing the internal word map or changing the source pixels."));
 
         Control spacer = new() { SizeFlagsVertical = SizeFlags.ExpandFill };
         toolColumn.AddChild(spacer);
-        Button commit = ActionButton("Commit Word Grid", Commit);
+        Button commit = ActionButton("Use Snapshot Region", Commit);
         commit.AddThemeStyleboxOverride("normal", Style("#FF2BD6", 7));
         commit.AddThemeColorOverride("font_color", Colors.White);
         toolColumn.AddChild(commit);
@@ -124,6 +106,7 @@ public partial class SnapshotWorkshop : Control
         _canvas.SelectionChanged += OnSelectionChanged;
         _canvas.RegionsChanged += UpdateStatus;
         _canvas.ViewChanged += UpdateStatus;
+        _canvas.Mode = WorkshopEditMode.ApplicationBoundary;
         if (_source is not null)
             LoadSource(_source);
     }
@@ -154,12 +137,12 @@ public partial class SnapshotWorkshop : Control
         Rect2I[] regions = _canvas.GetRegions();
         if (regions.Length == 0)
         {
-            _status.Text = "The word grid is empty. Add or reset proposals before committing.";
+            _status.Text = "No words were registered inside this capture. Adjust the boundary or refresh the Snapshot analysis.";
             return;
         }
         if (_canvas.OverlapCount > 0)
         {
-            _status.Text = $"Commit blocked: {_canvas.OverlapCount} overlapping word faces. Move the grid points until no cells overlap.";
+            _status.Text = $"Automatic analysis found {_canvas.OverlapCount} overlapping word faces. Refresh the Snapshot analysis before using this region.";
             return;
         }
         CommitRequested?.Invoke(new SnapshotWorkshopCommit(_canvas.ApplicationBoundary, regions));
@@ -176,7 +159,7 @@ public partial class SnapshotWorkshop : Control
     private void UpdateStatus()
     {
         string name = _source?.SourceName ?? "No Snapshot";
-        _status.Text = $"{name}  •  {_canvas.RegionCount} word cells  •  {_canvas.OverlapCount} overlaps  •  {_canvas.ZoomPercent}% view  •  source pixels remain unchanged";
+        _status.Text = $"{name}  •  {_canvas.RegionCount} registered words  •  {_canvas.ZoomPercent}% view  •  source pixels remain unchanged";
     }
 
     private static PanelContainer Panel(string color)
@@ -468,17 +451,6 @@ public partial class SnapshotWorkshopCanvas : Control
         DrawTextureRect(_texture, imageRect, false);
 
         DrawApplicationBoundary();
-        DrawVariableWordGrid();
-        if (_mode == WorkshopEditMode.MovePoint)
-            DrawGridPoints();
-        if (_selected >= 0 && _selected < _regions.Count)
-        {
-            Rect2 selected = ToScreen(_regions[_selected]);
-            DrawRect(selected, new Color("#FF2BD6"), false, 2.4f);
-            DrawRect(new Rect2(selected.End - new Vector2(8, 8), new Vector2(8, 8)), new Color("#FFD84A"), true);
-        }
-        if (_dragMode == 4 && _draft.Size.X > 0 && _draft.Size.Y > 0)
-            DrawRect(ToScreen(ToRect2I(_draft)), new Color("#FFD84A"), false, 2f);
     }
 
     private void DrawVariableWordGrid()

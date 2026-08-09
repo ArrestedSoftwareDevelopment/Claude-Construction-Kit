@@ -81,6 +81,8 @@ public partial class PlayfieldSurface : Control
     public event Action<WorldObject?>? WorldObjectSelectionObjectChanged;
     public event Action<WorldObject?>? WorldObjectInspectionRequested;
     public event Action<string>? WorldObjectChanged;
+    public event Action? ManipulationStarted;
+    public event Action? ManipulationEnded;
     public event Action<Godot.Collections.Dictionary, Vector2>? CardDroppedOnPlayfield;
     public float ElapsedSeconds
     {
@@ -169,11 +171,13 @@ public partial class PlayfieldSurface : Control
             else if (_regionObjectDragMode != -1)
             {
                 _regionObjectDragMode = -1;
+                ManipulationEnded?.Invoke();
                 AcceptEvent();
             }
             else if (_draggedHandle != -1)
             {
                 _draggedHandle = -1;
+                ManipulationEnded?.Invoke();
                 AcceptEvent();
             }
         }
@@ -603,6 +607,7 @@ public partial class PlayfieldSurface : Control
         Rect2 sourceRegion = DisplayToSourceRect(_capturedPage, region);
         Rect2I sourceBounds = ClampToImage(_capturedPage.Image, sourceRegion);
         WorkingCloneMutationService.Erase(_capturedPage, sourceBounds);
+        WorkingCloneMutationService.EraseSmallDebris(_capturedPage, sourceBounds.Grow(4));
 
         if (_capturedPage.Texture is ImageTexture imageTexture)
             imageTexture.Update(_capturedPage.Image);
@@ -615,10 +620,34 @@ public partial class PlayfieldSurface : Control
         if (_capturedPage is null)
             return;
 
+        Rect2I erasedBounds;
         if (_capturedPage.Analysis.TryGetRegion(regionId, out AnalysisRegion region))
+        {
             WorkingCloneMutationService.Erase(_capturedPage, region);
+            erasedBounds = region.Bounds;
+        }
         else
-            WorkingCloneMutationService.Erase(_capturedPage, ClampToImage(_capturedPage.Image, DisplayToSourceRect(_capturedPage, fallbackDisplayRegion)));
+        {
+            erasedBounds = ClampToImage(_capturedPage.Image, DisplayToSourceRect(_capturedPage, fallbackDisplayRegion));
+            WorkingCloneMutationService.Erase(_capturedPage, erasedBounds);
+        }
+        WorkingCloneMutationService.EraseSmallDebris(_capturedPage, erasedBounds.Grow(4));
+
+        if (_capturedPage.Texture is ImageTexture imageTexture)
+            imageTexture.Update(_capturedPage.Image);
+        QueueRedraw();
+    }
+
+    public void SweepDocumentDebris(Rect2 displayRegion)
+    {
+        if (_capturedPage is null)
+            return;
+
+        Rect2 sourceRegion = DisplayToSourceRect(_capturedPage, displayRegion);
+        Rect2I sourceBounds = ClampToImage(_capturedPage.Image, sourceRegion);
+        CloneMutationResult result = WorkingCloneMutationService.EraseSmallDebris(_capturedPage, sourceBounds, 10);
+        if (result.PixelsChanged == 0)
+            return;
 
         if (_capturedPage.Texture is ImageTexture imageTexture)
             imageTexture.Update(_capturedPage.Image);
@@ -1353,6 +1382,8 @@ public partial class PlayfieldSurface : Control
         _regionObjectDragMode = dragMode;
         PublishRegionObjectSelection();
         QueueRedraw();
+        if (dragMode >= 0)
+            ManipulationStarted?.Invoke();
     }
 
     private void DragSelectedRegionObject(Vector2 position)
@@ -1597,6 +1628,7 @@ public partial class PlayfieldSurface : Control
                 _draggedHandle = 0;
                 PublishWorldObjectSelection();
                 QueueRedraw();
+                ManipulationStarted?.Invoke();
                 return true;
             }
 
@@ -1606,6 +1638,7 @@ public partial class PlayfieldSurface : Control
                 _draggedHandle = 1;
                 PublishWorldObjectSelection();
                 QueueRedraw();
+                ManipulationStarted?.Invoke();
                 return true;
             }
 
@@ -1616,6 +1649,7 @@ public partial class PlayfieldSurface : Control
                 _dragBodyOffset = position - worldObject.Center;
                 PublishWorldObjectSelection();
                 QueueRedraw();
+                ManipulationStarted?.Invoke();
                 return true;
             }
         }

@@ -182,6 +182,7 @@ The full Sprite Studio is transitional UI. The product target is a responsive, h
 - Source-specific sprite detectors are still authoring experiments. Runtime content must move to reviewed compiled manifests before the asset library is stable.
 - The new 8-bit player character has not yet been proven on ladders or text-crawl surfaces; its climb capability, climb animation binding, and text-surface policy remain an active implementation/test item.
 - Dragon shadow orientation/offset and occasional blank Sprite Studio previews remain active visual correctness fixes; expanded palettes and the shared two-level character picker are planned UI work.
+- Knight jump is a known visual/transform bug: after the jump clip animates, the rendered Knight appears to return to the jump's point of origin instead of remaining bound to the actor's current physics position. Audit animation-frame origins, visual foot baselines, one-shot/hold-last transitions, and actor/world transforms across every imported character before applying a Knight-only offset.
 
 The active correction plan and measurable exit criteria are in [`../docs/DACK-Optimization-and-Refactoring-Plan.md`](../docs/DACK-Optimization-and-Refactoring-Plan.md).
 
