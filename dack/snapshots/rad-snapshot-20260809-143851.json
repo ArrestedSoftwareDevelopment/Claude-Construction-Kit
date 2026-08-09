@@ -1,0 +1,12 @@
+{
+  "format": "dacksnapshot",
+  "version": 1,
+  "imagePath": "snapshots/rad-snapshot-20260809-143851.png",
+  "sourceName": "Screenshot 2026-07-26 174658.png",
+  "playsetMode": "Platformer",
+  "nativeWidth": 1679,
+  "nativeHeight": 1012,
+  "snapshotId": "snapshot-c1f4e94e597fc3ef",
+  "analysisRevisionId": "analysis-508e84ffe67eb5e6",
+  "analysisAlgorithmVersion": "snapshot-regions-9"
+}

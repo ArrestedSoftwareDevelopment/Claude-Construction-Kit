@@ -69,7 +69,9 @@ public static class CapturedPageImportModule
 
             string sourceName = Path.GetFileName(filePath);
             SnapshotBaseline baseline = SnapshotBaseline.Admit(original, sourceName);
-            IntakeRecipe recipe = IntakeRecipe.Empty(baseline.Id);
+            IntakeRecipe recipe = IntakeRecipeStore.TryLoad(baseline.Id, baseline.PixelSize, out IntakeRecipe storedRecipe)
+                ? storedRecipe
+                : IntakeRecipe.Empty(baseline.Id);
             AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, original, recipe);
             Rect2[] platforms = Rectangles(analysis, AnalysisRegionKind.Platform);
             Rect2[] bricks = Rectangles(analysis, AnalysisRegionKind.Glyph);
@@ -105,6 +107,55 @@ public static class CapturedPageImportModule
         }
 
         return null;
+    }
+
+    public static CapturedPageFrame Reanalyze(CapturedPageFrame current, IntakeRecipe recipe)
+    {
+        Image original = CopyImage(current.OriginalImage);
+        Image clone = CopyImage(original);
+        AnalysisRevision analysis = SnapshotAnalyzer.Analyze(current.Baseline, original, recipe);
+        Rect2[] platforms = Rectangles(analysis, AnalysisRegionKind.Platform);
+        Rect2[] bricks = Rectangles(analysis, AnalysisRegionKind.Glyph);
+        Rect2[] words = Rectangles(analysis, AnalysisRegionKind.Word);
+        Rect2[] lines = Rectangles(analysis, AnalysisRegionKind.Line);
+        Rect2[] bonusAnchors = Rectangles(analysis, AnalysisRegionKind.BonusAnchor);
+        PlayfieldProfile profile = PlayfieldProfiler.Analyze(
+            original,
+            platforms,
+            bricks,
+            words,
+            lines,
+            bonusAnchors,
+            analysis.OfKind(AnalysisRegionKind.Paragraph).Count,
+            analysis.OfKind(AnalysisRegionKind.VisualElement).Count);
+
+        return new CapturedPageFrame(
+            ImageTexture.CreateFromImage(clone),
+            clone,
+            original,
+            current.PixelSize,
+            current.SourceName,
+            current.Baseline,
+            analysis,
+            new RegionRuntimeState(),
+            platforms,
+            bricks,
+            words,
+            lines,
+            bonusAnchors,
+            profile);
+    }
+
+    private static Image CopyImage(Image source)
+    {
+        Image copy = Image.CreateFromData(
+            source.GetWidth(),
+            source.GetHeight(),
+            false,
+            source.GetFormat(),
+            source.GetData());
+        copy.Convert(Image.Format.Rgba8);
+        return copy;
     }
 
     private static Rect2[] Rectangles(AnalysisRevision analysis, AnalysisRegionKind kind)

@@ -95,6 +95,7 @@ public partial class Main : Control
     private CardSlot _actorEffectInspectorSlot = null!;
     private bool _updatingActorInspector;
     private Control _inspectorPanel = null!;
+    private SnapshotWorkshop? _snapshotWorkshop;
     private Control _dockedInspectorHost = null!;
     private PanelContainer _floatingInspector = null!;
     private VBoxContainer _floatingInspectorHost = null!;
@@ -176,6 +177,7 @@ public partial class Main : Control
     private const int FileResetCommand = 4;
     private const int FileSnapshotHistoryCommand = 5;
     private const int FileDesktopCommand = 6;
+    private const int FileSnapshotWorkshopCommand = 7;
     private const int TransportRunCommand = 1;
     private const int TransportFreezeCommand = 2;
     private const int TransportStopCommand = 3;
@@ -307,7 +309,9 @@ public partial class Main : Control
                  && escKey.Keycode == Key.Escape)
         {
             DismissLaunchScreen();
-            if (_floatingInspector is not null && _floatingInspector.Visible)
+            if (_snapshotWorkshop is not null && _snapshotWorkshop.Visible)
+                CloseSnapshotWorkshop();
+            else if (_floatingInspector is not null && _floatingInspector.Visible)
                 CloseFloatingInspector();
             else if (_sidebar is not null && _sidebar.Visible)
                 CloseSpritePanel();
@@ -1601,6 +1605,7 @@ public partial class Main : Control
         filePopup.AddItem("Open Level", FileOpenCommand);
         filePopup.AddItem("Save Level", FileSaveCommand);
         filePopup.AddItem("Save Snapshot", FileSnapshotCommand);
+        filePopup.AddItem("Open Snapshot Workshop…", FileSnapshotWorkshopCommand);
         filePopup.AddItem("Reset Working Clone", FileResetCommand);
         filePopup.AddSeparator();
         filePopup.AddItem("Snapshot History", FileSnapshotHistoryCommand);
@@ -1658,6 +1663,9 @@ public partial class Main : Control
                 break;
             case FileSnapshotCommand:
                 SaveSnapshot();
+                break;
+            case FileSnapshotWorkshopCommand:
+                OpenSnapshotWorkshop();
                 break;
             case FileResetCommand:
                 ConfirmSessionAction("Reset working clone", "Restore the captured Snapshot and reset the active game?", ResetSession);
@@ -3532,7 +3540,11 @@ public partial class Main : Control
         };
         understand.AddChild(clearRegionObjects);
         understand.AddChild(CockpitHeading("IMPORT REVIEW"));
-        understand.AddChild(CockpitNote("Compare cyan candidate boxes with your own reading of the playfield. Assessments are bound to this exact Snapshot and detector revision."));
+        understand.AddChild(CockpitNote("Automatic detection is a proposal. Open the full-screen Workshop to correct the native-pixel, variable-width word grid before OCR, collision, and erasure use it."));
+        Button workshop = Button("Open Snapshot Workshop");
+        workshop.Pressed += OpenSnapshotWorkshop;
+        understand.AddChild(workshop);
+        understand.AddChild(CockpitNote("Quick assessment remains available for detector research; committed Workshop geometry is authoritative for the level."));
         Button nextRegion = Button("Next Candidate");
         nextRegion.Pressed += () =>
         {
@@ -3719,7 +3731,7 @@ public partial class Main : Control
         if (_launchScreen is not null)
             _launchScreen.Visible = false;
         if (_playsetToolbar is not null)
-            _playsetToolbar.Visible = true;
+            _playsetToolbar.Visible = _editorMode;
         RefreshPlatformerHud();
         UpdateCursorMode();
     }
@@ -5703,6 +5715,12 @@ public partial class Main : Control
 
     private void SyncEditorModeToScene()
     {
+        // The captured screen owns every pixel during play. Authoring chrome
+        // returns only in Build mode; playsets that genuinely use pointing can
+        // opt into the cursor separately without restoring the menu strip.
+        if (_playsetToolbar is not null)
+            _playsetToolbar.Visible = _editorMode && !_launchScreenActive && !_bossMode;
+
         _playfield.EditorMode = _editorMode;
         _playfield.ShowEditorOnlyObjects = _editorMode;
         _playfield.SimulationPaused = _simulationFrozen;
@@ -5757,6 +5775,13 @@ public partial class Main : Control
     {
         bool launchWasActive = _launchScreenActive;
         DismissLaunchScreen();
+        if (!_editorMode)
+        {
+            UpdateCursorMode();
+            return;
+        }
+
+        _playsetToolbar.Visible = true;
         if (launchWasActive)
         {
             for (int i = 1; i < _playsetToolbarRow.GetChildCount(); i++)
@@ -7296,18 +7321,20 @@ public partial class Main : Control
 
     private void UpdateCursorMode()
     {
+        bool gameplayPointer = !_editorMode && PlaysetRequestsGameplayPointer();
         Input.MouseMode = _bossMode
-            || _sidebar.Visible
-            || (_cockpit is not null && _cockpit.Visible)
-            || (_floatingInspector is not null && _floatingInspector.Visible)
-            || IsPlaysetToolbarExpanded()
+            || _editorMode
+            || gameplayPointer
             ? Input.MouseModeEnum.Visible
             : Input.MouseModeEnum.Hidden;
     }
 
-    private bool IsPlaysetToolbarExpanded()
+    private bool PlaysetRequestsGameplayPointer()
     {
-        return _playsetToolbarRow.GetChildCount() <= 1 || _playsetToolbarRow.GetChild<Control>(1).Visible;
+        // Tower Defense, drawing, or pointer-as-actor playsets can opt in here
+        // when their gameplay contract is implemented. All current modes are
+        // deliberately keyboard-driven and hide the Windows pointer.
+        return false;
     }
 
     private void SnapPlayerToStart()
@@ -7678,6 +7705,59 @@ public partial class Main : Control
         };
         panel.AddThemeStyleboxOverride("panel", FlatStyle("#F7F5EF", 8));
         return panel;
+    }
+
+    private void OpenSnapshotWorkshop()
+    {
+        if (!_playfield.TryCreateSnapshotWorkshopSource(out SnapshotWorkshopSource? source) || source is null)
+        {
+            _inspectorText.Text = "Snapshot Workshop needs a captured playfield before it can create an editable word map.";
+            return;
+        }
+
+        if (_snapshotWorkshop is null)
+        {
+            _snapshotWorkshop = new SnapshotWorkshop { Visible = false };
+            _snapshotWorkshop.CloseRequested += CloseSnapshotWorkshop;
+            _snapshotWorkshop.CommitRequested += CommitSnapshotWorkshop;
+            AddChild(_snapshotWorkshop);
+            _snapshotWorkshop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        }
+
+        _snapshotWorkshop.Configure(source);
+        _snapshotWorkshop.Visible = true;
+        _snapshotWorkshop.MoveToFront();
+        if (_cockpit is not null)
+            _cockpit.Visible = false;
+        if (_floatingInspector is not null)
+            _floatingInspector.Visible = false;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    private void CloseSnapshotWorkshop()
+    {
+        if (_snapshotWorkshop is not null)
+            _snapshotWorkshop.Visible = false;
+        if (_cockpit is not null)
+            _cockpit.Visible = true;
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        RefreshCockpitStatus();
+    }
+
+    private void CommitSnapshotWorkshop(SnapshotWorkshopCommit commit)
+    {
+        if (!_playfield.ApplyConfirmedWordRegions(commit.ApplicationBoundary, commit.Words))
+        {
+            _inspectorText.Text = "The corrected word grid could not be committed. Keep at least one valid cell and try again.";
+            return;
+        }
+
+        CloseSnapshotWorkshop();
+        _brickbatOverlay?.ResetGame();
+        _pinballOverlay?.ResetGame();
+        RefreshPlayfieldProfile();
+        MarkSessionDirty($"Committed {commit.Words.Count} Snapshot Workshop word cells");
+        _inspectorText.Text = $"Snapshot Workshop committed {commit.Words.Count} creator-confirmed word cells.\n\nOCR cache was refreshed. Brickbat collision, word erasure, and structured labels now share the corrected native-coordinate mesh. The original screenshot was not changed.";
     }
 
     private void PromoteAnalyzedRegion(AnalysisRegionKind kind, string label)

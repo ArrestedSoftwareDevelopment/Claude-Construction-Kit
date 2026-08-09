@@ -8,6 +8,13 @@ using System.Text.Json;
 namespace Dack;
 
 public readonly record struct PlayfieldAnalysisTarget(string RegionId, AnalysisRegionKind Kind, Rect2 Bounds);
+public sealed record SnapshotWorkshopSource(
+    Texture2D Texture,
+    Vector2I PixelSize,
+    string SourceName,
+    string SnapshotId,
+    Rect2I ApplicationBoundary,
+    Rect2I[] ProposedWords);
 
 public partial class PlayfieldSurface : Control
 {
@@ -55,7 +62,8 @@ public partial class PlayfieldSurface : Control
                 + $"Glyphs {analysis.OfKind(AnalysisRegionKind.Glyph).Count}  •  words {analysis.OfKind(AnalysisRegionKind.Word).Count}  •  lines {analysis.OfKind(AnalysisRegionKind.Line).Count}\n"
                 + $"Paragraph blocks {analysis.OfKind(AnalysisRegionKind.Paragraph).Count}  •  major visual elements {analysis.OfKind(AnalysisRegionKind.VisualElement).Count}\n"
                 + $"UI/bonus objects {analysis.OfKind(AnalysisRegionKind.BonusAnchor).Count}  •  intake guides {analysis.AppliedGuideIds.Length}\n"
-                + "One color-aware mask supplies collision, erasure, OCR targets, and visibility.";
+                + $"Text mesh: {(analysis.TextMesh is null ? "legacy fallback" : $"{analysis.TextMesh.Words.Count} words, {analysis.TextMesh.Validation.OverlapCount} overlaps, {analysis.TextMesh.Validation.BlankObjectCount} blanks")}\n"
+                + analysis.TextAnalysisStatus;
         }
     }
     public PlayfieldProfile? Profile => _capturedPage?.Profile;
@@ -98,7 +106,10 @@ public partial class PlayfieldSurface : Control
         _legacyEnemyDeath = LoadPng("res://assets/project/effects/legacy-enemy-death.png");
         _capturedPage = CapturedPageImportModule.TryLoadDefault();
         if (_capturedPage is not null)
+        {
             _assessment = new AnalysisAssessmentSession(_capturedPage.Baseline.Id, _capturedPage.Analysis.Id, _capturedPage.Analysis.AlgorithmVersion);
+            SeedStructuredOcrLabels(_capturedPage);
+        }
         Resized += QueueRedraw;
         SetProcess(true);
     }
@@ -289,6 +300,121 @@ public partial class PlayfieldSurface : Control
     }
 
     public string AssessmentSummary => _assessment?.Summary() ?? "No Snapshot Analysis is available for review.";
+
+    public bool TryCreateSnapshotWorkshopSource(out SnapshotWorkshopSource? source)
+    {
+        source = null;
+        if (_capturedPage is null)
+            return false;
+
+        source = new SnapshotWorkshopSource(
+            ImageTexture.CreateFromImage(_capturedPage.OriginalImage),
+            _capturedPage.PixelSize,
+            _capturedPage.SourceName,
+            _capturedPage.Baseline.Id,
+            _capturedPage.Analysis.TextMesh?.ApplicationBoundary ?? new Rect2I(Vector2I.Zero, _capturedPage.PixelSize),
+            _capturedPage.Analysis.OfKind(AnalysisRegionKind.Word).Select(region => region.Bounds).ToArray());
+        return true;
+    }
+
+    public bool ApplyConfirmedWordRegions(Rect2I applicationBoundary, IReadOnlyList<Rect2I> wordRegions)
+    {
+        if (_capturedPage is null || wordRegions.Count == 0)
+            return false;
+
+        Rect2I clippedBoundary = applicationBoundary.Intersection(new Rect2I(Vector2I.Zero, _capturedPage.PixelSize));
+        if (clippedBoundary.Size.X < 8 || clippedBoundary.Size.Y < 8)
+            return false;
+        List<IntakeGuide> guides = new(wordRegions.Count + 1)
+        {
+            new IntakeRegionGuide(
+                "application-boundary",
+                "Application Boundary",
+                IntakeGuideAuthority.CreatorConfirmed,
+                true,
+                new Rect2(clippedBoundary.Position, clippedBoundary.Size),
+                "application-boundary")
+        };
+        for (int i = 0; i < wordRegions.Count; i++)
+        {
+            Rect2I bounds = wordRegions[i].Intersection(clippedBoundary);
+            if (bounds.Size.X < 2 || bounds.Size.Y < 2)
+                continue;
+            AnalysisRegion? retained = FindRetainedWordLabel(_capturedPage.Analysis, bounds);
+            guides.Add(new IntakeRegionGuide(
+                $"confirmed-word-{i + 1:0000}",
+                $"Word {i + 1}",
+                IntakeGuideAuthority.CreatorConfirmed,
+                true,
+                new Rect2(bounds.Position, bounds.Size),
+                "word")
+            {
+                TextLabel = retained?.Label ?? string.Empty,
+                TextLabelAuthority = retained?.LabelAuthority ?? WordLabelAuthority.Unknown
+            });
+        }
+        if (guides.Count <= 1)
+            return false;
+
+        IntakeRecipe recipe = new(
+            $"intake-{_capturedPage.Baseline.Id}-creator",
+            _capturedPage.Baseline.Id,
+            2,
+            guides);
+        CapturedPageFrame candidate = CapturedPageImportModule.Reanalyze(_capturedPage, recipe);
+        if (candidate.Analysis.TextMesh is not { Validation.IsValid: true } mesh
+            || mesh.Words.Count != guides.Count - 1)
+            return false;
+        _capturedPage = candidate;
+        _assessment = new AnalysisAssessmentSession(
+            _capturedPage.Baseline.Id,
+            _capturedPage.Analysis.Id,
+            _capturedPage.Analysis.AlgorithmVersion);
+        _assessmentCandidateIndex = -1;
+        Ocr.ResetRegions();
+        SeedStructuredOcrLabels(_capturedPage);
+        IntakeRecipeStore.Save(
+            _capturedPage.Baseline.Id,
+            clippedBoundary,
+            guides.OfType<IntakeRegionGuide>().Where(guide => guide.Role == "word").ToArray());
+        WorldObjectChanged?.Invoke($"Committed {guides.Count - 1} creator-confirmed word regions");
+        QueueRedraw();
+        return true;
+    }
+
+    private static AnalysisRegion? FindRetainedWordLabel(AnalysisRevision analysis, Rect2I changed)
+    {
+        AnalysisRegion? best = null;
+        float bestCoverage = 0f;
+        foreach (AnalysisRegion existing in analysis.OfKind(AnalysisRegionKind.Word))
+        {
+            if (string.IsNullOrWhiteSpace(existing.Label) || !existing.Bounds.Intersects(changed))
+                continue;
+            Rect2I overlap = existing.Bounds.Intersection(changed);
+            int smallerArea = Math.Max(1, Math.Min(
+                existing.Bounds.Size.X * existing.Bounds.Size.Y,
+                changed.Size.X * changed.Size.Y));
+            float coverage = overlap.Size.X * overlap.Size.Y / (float)smallerArea;
+            float widthRatio = Math.Min(existing.Bounds.Size.X, changed.Size.X)
+                / (float)Math.Max(existing.Bounds.Size.X, changed.Size.X);
+            if (coverage >= 0.72f && widthRatio >= 0.70f && coverage > bestCoverage)
+            {
+                best = existing;
+                bestCoverage = coverage;
+            }
+        }
+        return best;
+    }
+
+    private void SeedStructuredOcrLabels(CapturedPageFrame frame)
+    {
+        foreach (AnalysisRegion word in frame.Analysis.OfKind(AnalysisRegionKind.Word))
+        {
+            if (word.LabelAuthority is WordLabelAuthority.Ocr or WordLabelAuthority.CreatorCorrected
+                && !string.IsNullOrWhiteSpace(word.Label))
+                Ocr.SeedLabel(new Rect2(word.Bounds.Position, word.Bounds.Size), word.Label);
+        }
+    }
 
     public bool SelectNextAssessmentCandidate()
     {

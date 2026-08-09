@@ -9,13 +9,13 @@ namespace Dack;
 
 public static class SnapshotAnalyzer
 {
-    public const string AlgorithmVersion = "snapshot-regions-3";
+    public const string AlgorithmVersion = "snapshot-regions-10-ocr-mesh";
     private const int BackgroundTileSize = 32;
     // Candidate grouping can be permissive because oversized connected rules,
     // grids, and panels are rejected structurally before text bands are built.
     // Keeping this too high made thin and gray UI/document text nonphysical.
     private const byte DefiniteInk = 72;
-    private const byte MutedTextSeedInk = 62;
+    private const byte PlayableInk = 58;
 
     public static AnalysisRevision Analyze(
         SnapshotBaseline baseline,
@@ -49,8 +49,11 @@ public static class SnapshotAnalyzer
 
         foreach (Band band in bands)
         {
-            AnalysisRegion[] glyphs = BuildRuns(baseline.Id, AnalysisRegionKind.Glyph, band, textInk, nativeImage.GetWidth(), 1, 52);
-            AnalysisRegion[] words = BuildRuns(baseline.Id, AnalysisRegionKind.Word, band, componentText, nativeImage.GetWidth(), WordGap(band), 280);
+            AnalysisRegion[] glyphs = BuildRuns(baseline.Id, AnalysisRegionKind.Glyph, band, textInk, nativeImage.GetWidth(), 1, 52, DefiniteInk, 1);
+            // Word collision uses the playable mask, rather than only the
+            // high-confidence connected-component mask. This admits muted UI
+            // and document text after structural rules have been removed.
+            AnalysisRegion[] words = BuildRuns(baseline.Id, AnalysisRegionKind.Word, band, textInk, nativeImage.GetWidth(), WordGap(band), 280, PlayableInk, WordColumnInk(band));
             words = words.Select(word => word with
             {
                 MemberIds = glyphs
@@ -61,7 +64,7 @@ public static class SnapshotAnalyzer
             regions.AddRange(glyphs);
             regions.AddRange(words);
 
-            Rect2I lineBounds = ExactInkBounds(band.MinX, band.MaxX, band.StartY, band.EndY, textInk, nativeImage.GetWidth());
+            Rect2I lineBounds = ExactInkBounds(band.MinX, band.MaxX, band.StartY, band.EndY, textInk, nativeImage.GetWidth(), PlayableInk);
             if (lineBounds.Size.X > 0 && lineBounds.Size.Y > 0)
             {
                 PixelRun[] lineRuns = BuildMaskRuns(lineBounds, textInk, nativeImage.GetWidth());
@@ -73,6 +76,58 @@ public static class SnapshotAnalyzer
                     lineBounds.Size.X,
                     3);
                 regions.Add(CreateRegion(baseline.Id, AnalysisRegionKind.Platform, platformBounds, [], members));
+            }
+        }
+
+        NormalizeContainedWordProposals(regions);
+
+        TextMeshRevision? textMesh = OcrGuidedTextMeshAnalyzer.TryAnalyze(
+            baseline,
+            nativeImage,
+            ink,
+            recipe,
+            out string textAnalysisStatus);
+        if (textMesh is { Validation.IsValid: true } && textMesh.Words.Count > 0)
+            ReplaceTextGeometryWithMesh(baseline.Id, textMesh, regions);
+
+        // A creator-confirmed word map is authoritative. Automatic word
+        // detection remains useful as a proposal in the Snapshot Workshop,
+        // but gameplay, OCR, and mutation must not silently substitute their
+        // own geometry after the creator commits corrected rectangles.
+        IntakeRegionGuide[] confirmedWords = recipe.Guides
+            .OfType<IntakeRegionGuide>()
+            .Where(guide => guide.Accepted
+                && guide.Authority == IntakeGuideAuthority.CreatorConfirmed
+                && string.Equals(guide.Role, "word", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (confirmedWords.Length > 0 && textMesh is null)
+        {
+            regions.RemoveAll(region => region.Kind == AnalysisRegionKind.Word);
+            AnalysisRegion[] glyphs = regions
+                .Where(region => region.Kind == AnalysisRegionKind.Glyph)
+                .ToArray();
+            Rect2I imageBounds = new(Vector2I.Zero, baseline.PixelSize);
+            foreach (IntakeRegionGuide guide in confirmedWords)
+            {
+                Rect2I requested = new(
+                    Mathf.RoundToInt(guide.Bounds.Position.X),
+                    Mathf.RoundToInt(guide.Bounds.Position.Y),
+                    Math.Max(1, Mathf.RoundToInt(guide.Bounds.Size.X)),
+                    Math.Max(1, Mathf.RoundToInt(guide.Bounds.Size.Y)));
+                Rect2I bounds = requested.Intersection(imageBounds);
+                if (bounds.Size.X < 2 || bounds.Size.Y < 2)
+                    continue;
+
+                string[] members = glyphs
+                    .Where(glyph => bounds.Grow(1).Intersects(glyph.Bounds))
+                    .Select(glyph => glyph.Id)
+                    .ToArray();
+                regions.Add(CreateRegion(
+                    baseline.Id,
+                    AnalysisRegionKind.Word,
+                    bounds,
+                    BuildMaskRuns(bounds, textInk, nativeImage.GetWidth()),
+                    members));
             }
         }
 
@@ -94,7 +149,7 @@ public static class SnapshotAnalyzer
                 regions.Add(CreateRegion(baseline.Id, AnalysisRegionKind.UiObject, clipped, BuildMaskRuns(clipped, ink, nativeImage.GetWidth()), []));
         }
 
-        string recipeSignature = string.Join('|', recipe.Guides.Where(guide => guide.Accepted).Select(guide => guide.Id));
+        string recipeSignature = string.Join('|', recipe.Guides.Where(guide => guide.Accepted).Select(GuideSignature));
         string revisionHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{baseline.ContentHash}|{AlgorithmVersion}|{recipe.Version}|{recipeSignature}"))).ToLowerInvariant();
         return new AnalysisRevision(
@@ -104,7 +159,161 @@ public static class SnapshotAnalyzer
             background,
             ink,
             regions,
-            recipe.Guides.Where(guide => guide.Accepted).Select(guide => guide.Id).ToArray());
+            recipe.Guides.Where(guide => guide.Accepted).Select(guide => guide.Id).ToArray(),
+            textMesh,
+            textAnalysisStatus);
+    }
+
+    private static void ReplaceTextGeometryWithMesh(
+        string snapshotId,
+        TextMeshRevision mesh,
+        List<AnalysisRegion> regions)
+    {
+        AnalysisRegion[] glyphs = regions
+            .Where(region => region.Kind == AnalysisRegionKind.Glyph)
+            .ToArray();
+        regions.RemoveAll(region => region.Kind is AnalysisRegionKind.Word
+            or AnalysisRegionKind.Line
+            or AnalysisRegionKind.Platform
+            or AnalysisRegionKind.Paragraph);
+
+        Dictionary<string, List<string>> glyphOwnership = mesh.Words
+            .ToDictionary(word => word.Id, _ => new List<string>(), StringComparer.Ordinal);
+        foreach (AnalysisRegion glyph in glyphs)
+        {
+            TextMeshWord? owner = mesh.Words
+                .Where(word => word.CellBounds.Grow(1).Intersects(glyph.Bounds))
+                .OrderByDescending(word => word.CellBounds.HasPoint(glyph.Bounds.GetCenter()))
+                .ThenByDescending(word => IntersectionArea(word.CellBounds, glyph.Bounds))
+                .ThenBy(word => word.ReadingOrder)
+                .FirstOrDefault();
+            if (owner is not null)
+                glyphOwnership[owner.Id].Add(glyph.Id);
+        }
+
+        List<AnalysisRegion> words = [];
+        foreach (TextMeshWord meshWord in mesh.Words)
+        {
+            string[] members = glyphOwnership[meshWord.Id].ToArray();
+            AnalysisRegion word = new(
+                meshWord.Id,
+                AnalysisRegionKind.Word,
+                meshWord.CellBounds,
+                meshWord.InkRuns,
+                members,
+                Math.Max(meshWord.OcrConfidence, meshWord.InkOccupancy))
+            {
+                Label = meshWord.Label,
+                LabelAuthority = meshWord.LabelAuthority,
+                LineId = meshWord.LineId,
+                ReadingOrder = meshWord.ReadingOrder
+            };
+            words.Add(word);
+            regions.Add(word);
+        }
+
+        foreach (IGrouping<string, AnalysisRegion> lineGroup in words
+            .GroupBy(word => word.LineId, StringComparer.Ordinal)
+            .OrderBy(group => group.Min(word => word.ReadingOrder)))
+        {
+            AnalysisRegion[] lineWords = lineGroup.OrderBy(word => word.ReadingOrder).ToArray();
+            Rect2I lineBounds = lineWords.Select(word => word.Bounds).Aggregate((left, right) => left.Merge(right));
+            string[] glyphMembers = lineWords
+                .SelectMany(word => word.MemberIds)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            AnalysisRegion line = CreateRegion(
+                snapshotId,
+                AnalysisRegionKind.Line,
+                lineBounds,
+                lineWords.SelectMany(word => word.InkRuns).ToArray(),
+                glyphMembers) with
+            {
+                LineId = lineGroup.Key,
+                ReadingOrder = lineWords.Min(word => word.ReadingOrder)
+            };
+            regions.Add(line);
+            regions.Add(CreateRegion(
+                snapshotId,
+                AnalysisRegionKind.Platform,
+                new Rect2I(lineBounds.Position.X, lineBounds.End.Y - 1, lineBounds.Size.X, 3),
+                [],
+                glyphMembers));
+        }
+    }
+
+    private static int IntersectionArea(Rect2I left, Rect2I right)
+    {
+        Rect2I overlap = left.Intersection(right);
+        return Math.Max(0, overlap.Size.X) * Math.Max(0, overlap.Size.Y);
+    }
+
+    private static void NormalizeContainedWordProposals(List<AnalysisRegion> regions)
+    {
+        List<AnalysisRegion> candidates = regions
+            .Where(region => region.Kind == AnalysisRegionKind.Word)
+            .OrderByDescending(region => region.Bounds.Size.X)
+            .ThenByDescending(region => region.Bounds.Size.Y)
+            .ToList();
+        if (candidates.Count < 2)
+            return;
+
+        List<AnalysisRegion> survivors = [];
+        foreach (AnalysisRegion candidate in candidates)
+        {
+            int owner = -1;
+            for (int i = 0; i < survivors.Count; i++)
+            {
+                if (WordProposalSwallows(survivors[i].Bounds, candidate.Bounds))
+                {
+                    owner = i;
+                    break;
+                }
+            }
+
+            if (owner < 0)
+            {
+                survivors.Add(candidate);
+                continue;
+            }
+
+            AnalysisRegion parent = survivors[owner];
+            survivors[owner] = parent with
+            {
+                MemberIds = parent.MemberIds
+                    .Concat(candidate.MemberIds)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray(),
+                Confidence = Math.Max(parent.Confidence, candidate.Confidence)
+            };
+        }
+
+        regions.RemoveAll(region => region.Kind == AnalysisRegionKind.Word);
+        regions.AddRange(survivors.OrderBy(region => region.Bounds.Position.Y).ThenBy(region => region.Bounds.Position.X));
+    }
+
+    private static bool WordProposalSwallows(Rect2I wider, Rect2I nested)
+    {
+        if (wider.Size.X < nested.Size.X || wider == nested)
+            return false;
+
+        Rect2I overlap = wider.Grow(1).Intersection(nested);
+        if (overlap.Size.X <= 0 || overlap.Size.Y <= 0)
+            return false;
+        int nestedArea = Math.Max(1, nested.Size.X * nested.Size.Y);
+        float coveredNested = overlap.Size.X * overlap.Size.Y / (float)nestedArea;
+        float verticalOverlap = overlap.Size.Y / (float)Math.Max(1, nested.Size.Y);
+        return coveredNested >= 0.72f && verticalOverlap >= 0.68f;
+    }
+
+    private static string GuideSignature(IntakeGuide guide)
+    {
+        return guide switch
+        {
+            IntakeRegionGuide region => FormattableString.Invariant($"{region.Id}:{region.Role}:{region.Authority}:{region.Bounds.Position.X:0.###},{region.Bounds.Position.Y:0.###},{region.Bounds.Size.X:0.###},{region.Bounds.Size.Y:0.###}:{region.TextLabelAuthority}:{region.TextLabel}"),
+            IntakeGridGuide grid => FormattableString.Invariant($"{grid.Id}:{grid.Topology}:{grid.Authority}:{grid.Origin.X:0.###},{grid.Origin.Y:0.###}:{grid.CellSize.X:0.###},{grid.CellSize.Y:0.###}:{grid.CellCount.X},{grid.CellCount.Y}:{grid.RotationDegrees:0.###}:{grid.Bounds.Position.X:0.###},{grid.Bounds.Position.Y:0.###},{grid.Bounds.Size.X:0.###},{grid.Bounds.Size.Y:0.###}"),
+            _ => $"{guide.Id}:{guide.Authority}:{guide.Label}"
+        };
     }
 
     private static BackgroundField BuildBackgroundField(Image image, IReadOnlyList<Rect2I> preferredBackground)
@@ -209,7 +418,7 @@ public static class SnapshotAnalyzer
             for (int x = 0; x < width; x++)
             {
                 int start = y * width + x;
-                if (visited[start] || ink[start] < MutedTextSeedInk)
+                if (visited[start] || ink[start] < DefiniteInk)
                     continue;
 
                 pending.Clear();
@@ -238,7 +447,7 @@ public static class SnapshotAnalyzer
                             if (nextX < 0 || nextY < 0 || nextX >= width || nextY >= height)
                                 continue;
                             int next = nextY * width + nextX;
-                            if (visited[next] || ink[next] < MutedTextSeedInk)
+                            if (visited[next] || ink[next] < DefiniteInk)
                                 continue;
                             visited[next] = true;
                             pending.Enqueue(next);
@@ -250,31 +459,21 @@ public static class SnapshotAnalyzer
                 int componentHeight = maxY - minY + 1;
                 int area = componentWidth * componentHeight;
                 float density = component.Count / (float)Math.Max(1, area);
+                bool thinStructuralRule = IsVeryThinStructuralRule(componentWidth, componentHeight);
                 bool textSized = component.Count >= 2
                     && componentWidth <= 80
                     && componentHeight is >= 2 and <= 52
-                    && density >= 0.035f;
+                    && density >= 0.035f
+                    && !thinStructuralRule;
                 if (!textSized)
                     continue;
 
+                // Keep the component core undilated. Expanding every stroke by
+                // one pixel erased the tiny whitespace between words, causing
+                // a whole label or sentence to become one collision target.
+                // The permissive playable mask already retains antialias ink.
                 foreach (int index in component)
-                {
-                    int pointX = index % width;
-                    int pointY = index / width;
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            int neighborX = pointX + dx;
-                            int neighborY = pointY + dy;
-                            if (neighborX < 0 || neighborY < 0 || neighborX >= width || neighborY >= height)
-                                continue;
-                            int neighbor = neighborY * width + neighborX;
-                            if (ink[neighbor] >= 42)
-                                text[neighbor] = Math.Max(ink[neighbor], DefiniteInk);
-                        }
-                    }
-                }
+                    text[index] = ink[index];
             }
         }
 
@@ -333,6 +532,11 @@ public static class SnapshotAnalyzer
         for (int index = 0; index < playable.Length; index++)
             playable[index] = Math.Max(playable[index], componentText[index]);
         return playable;
+    }
+
+    private static bool IsVeryThinStructuralRule(int width, int height)
+    {
+        return (width <= 3 && height >= 24) || (height <= 3 && width >= 24);
     }
 
     private static List<Band> FindTextBandsInLanes(int width, int height, byte[] ink)
@@ -398,7 +602,7 @@ public static class SnapshotAnalyzer
             int rowInk = 0;
             for (int x = scanStartX; x < scanEndX; x++)
             {
-                if (ink[y * width + x] < DefiniteInk)
+                if (ink[y * width + x] < PlayableInk)
                     continue;
                 rowInk++;
                 rowMinX = Math.Min(rowMinX, x);
@@ -408,6 +612,21 @@ public static class SnapshotAnalyzer
             bool isTextRow = rowInk >= 5 && rowMaxX - rowMinX >= 5;
             if (isTextRow)
             {
+                // One blank raster row is common between tightly spaced text
+                // baselines, but can also occur inside a glyph. Split only
+                // after the preceding segment is already text-height; this
+                // avoids producing separate upper/lower halves of letters.
+                if (startY >= 0 && blankRows == 1 && y - startY - 1 >= 12)
+                {
+                    AddBand(bands, startY, y - 2, minX, maxX, inkCount);
+                    startY = y;
+                    minX = rowMinX;
+                    maxX = rowMaxX;
+                    inkCount = rowInk;
+                    blankRows = 0;
+                    continue;
+                }
+
                 if (startY < 0)
                     startY = y;
                 minX = Math.Min(minX, rowMinX);
@@ -446,7 +665,9 @@ public static class SnapshotAnalyzer
         byte[] ink,
         int imageWidth,
         int gapColumns,
-        int maxRunWidth)
+        int maxRunWidth,
+        byte minimumInk,
+        int minimumColumnPixels)
     {
         List<AnalysisRegion> regions = [];
         int runStart = -1;
@@ -455,9 +676,13 @@ public static class SnapshotAnalyzer
 
         for (int x = band.MinX; x <= band.MaxX; x++)
         {
-            bool inkColumn = false;
-            for (int y = band.StartY; y <= band.EndY && !inkColumn; y++)
-                inkColumn = ink[y * imageWidth + x] >= DefiniteInk;
+            int columnInk = 0;
+            for (int y = band.StartY; y <= band.EndY && columnInk < minimumColumnPixels; y++)
+            {
+                if (ink[y * imageWidth + x] >= minimumInk)
+                    columnInk++;
+            }
+            bool inkColumn = columnInk >= minimumColumnPixels;
 
             if (inkColumn)
             {
@@ -468,7 +693,7 @@ public static class SnapshotAnalyzer
             }
             else if (runStart >= 0 && ++empty > gapColumns)
             {
-                AddRun(regions, snapshotId, kind, runStart, lastInk, band, ink, imageWidth, maxRunWidth);
+                AddRun(regions, snapshotId, kind, runStart, lastInk, band, ink, imageWidth, maxRunWidth, minimumInk);
                 runStart = -1;
                 lastInk = -1;
                 empty = 0;
@@ -476,8 +701,170 @@ public static class SnapshotAnalyzer
         }
 
         if (runStart >= 0)
-            AddRun(regions, snapshotId, kind, runStart, lastInk, band, ink, imageWidth, maxRunWidth);
+            AddRun(regions, snapshotId, kind, runStart, lastInk, band, ink, imageWidth, maxRunWidth, minimumInk);
+        if (kind == AnalysisRegionKind.Word)
+        {
+            MergeNarrowWordFragments(regions, snapshotId, ink, imageWidth);
+            SplitWideWordRunsAtWhitespace(regions, snapshotId, band, ink, imageWidth, minimumColumnPixels);
+            NormalizeWordRowBounds(regions, snapshotId, band, ink, imageWidth);
+        }
         return regions.ToArray();
+    }
+
+    private static void NormalizeWordRowBounds(
+        List<AnalysisRegion> regions,
+        string snapshotId,
+        Band band,
+        byte[] ink,
+        int imageWidth)
+    {
+        if (regions.Count == 0)
+            return;
+        Rect2I rowInk = ExactInkBounds(
+            band.MinX,
+            band.MaxX,
+            band.StartY,
+            band.EndY,
+            ink,
+            imageWidth,
+            PlayableInk);
+        if (rowInk.Size.Y <= 0)
+            return;
+
+        for (int i = 0; i < regions.Count; i++)
+        {
+            Rect2I word = regions[i].Bounds;
+            Rect2I aligned = new(word.Position.X, rowInk.Position.Y, word.Size.X, rowInk.Size.Y);
+            regions[i] = CreateRegion(
+                snapshotId,
+                AnalysisRegionKind.Word,
+                aligned,
+                BuildMaskRuns(aligned, ink, imageWidth),
+                regions[i].MemberIds);
+        }
+    }
+
+    private static void SplitWideWordRunsAtWhitespace(
+        List<AnalysisRegion> regions,
+        string snapshotId,
+        Band band,
+        byte[] ink,
+        int imageWidth,
+        int minimumColumnPixels)
+    {
+        int suspiciousWidth = Math.Max(96, Mathf.RoundToInt((band.EndY - band.StartY + 1) * 6f));
+        int corridorWidth = WordWhitespaceWidth(band);
+        List<AnalysisRegion> refined = [];
+        foreach (AnalysisRegion region in regions)
+        {
+            if (region.Bounds.Size.X < suspiciousWidth)
+            {
+                refined.Add(region);
+                continue;
+            }
+
+            int width = region.Bounds.Size.X;
+            int[] density = new int[width];
+            for (int offset = 0; offset < width; offset++)
+            {
+                int x = region.Bounds.Position.X + offset;
+                for (int y = band.StartY; y <= band.EndY; y++)
+                {
+                    if (ink[y * imageWidth + x] >= DefiniteInk)
+                        density[offset]++;
+                }
+            }
+
+            bool[] separator = new bool[width];
+            float maximumAverageInk = Math.Max(1f, minimumColumnPixels * 0.82f);
+            for (int start = 1; start + corridorWidth < width; start++)
+            {
+                int sum = 0;
+                for (int offset = 0; offset < corridorWidth; offset++)
+                    sum += density[start + offset];
+                if (sum / (float)corridorWidth > maximumAverageInk)
+                    continue;
+                for (int offset = 0; offset < corridorWidth; offset++)
+                    separator[start + offset] = true;
+            }
+
+            List<AnalysisRegion> pieces = [];
+            int pieceStart = region.Bounds.Position.X;
+            int offsetIndex = 0;
+            while (offsetIndex < width)
+            {
+                if (!separator[offsetIndex])
+                {
+                    offsetIndex++;
+                    continue;
+                }
+
+                int separatorStart = offsetIndex;
+                while (offsetIndex < width && separator[offsetIndex])
+                    offsetIndex++;
+                int pieceEnd = region.Bounds.Position.X + separatorStart - 1;
+                if (pieceEnd - pieceStart + 1 >= 3)
+                    AddRun(pieces, snapshotId, AnalysisRegionKind.Word, pieceStart, pieceEnd, band, ink, imageWidth, 280, PlayableInk);
+                pieceStart = region.Bounds.Position.X + offsetIndex;
+            }
+
+            if (region.Bounds.End.X - pieceStart >= 3)
+                AddRun(pieces, snapshotId, AnalysisRegionKind.Word, pieceStart, region.Bounds.End.X - 1, band, ink, imageWidth, 280, PlayableInk);
+
+            if (pieces.Count >= 2)
+                refined.AddRange(pieces);
+            else
+                refined.Add(region);
+        }
+
+        regions.Clear();
+        regions.AddRange(refined);
+    }
+
+    private static void MergeNarrowWordFragments(
+        List<AnalysisRegion> regions,
+        string snapshotId,
+        byte[] ink,
+        int imageWidth)
+    {
+        for (int i = 0; i < regions.Count; i++)
+        {
+            if (regions[i].Bounds.Size.X >= 5)
+                continue;
+
+            int neighbor = -1;
+            int bestGap = int.MaxValue;
+            if (i > 0)
+            {
+                int gap = regions[i].Bounds.Position.X - regions[i - 1].Bounds.End.X;
+                if (gap <= 1)
+                {
+                    neighbor = i - 1;
+                    bestGap = gap;
+                }
+            }
+            if (i + 1 < regions.Count)
+            {
+                int gap = regions[i + 1].Bounds.Position.X - regions[i].Bounds.End.X;
+                if (gap <= 1 && gap < bestGap)
+                    neighbor = i + 1;
+            }
+            if (neighbor < 0)
+                continue;
+
+            int first = Math.Min(i, neighbor);
+            int second = Math.Max(i, neighbor);
+            Rect2I a = regions[first].Bounds;
+            Rect2I b = regions[second].Bounds;
+            int left = Math.Min(a.Position.X, b.Position.X);
+            int top = Math.Min(a.Position.Y, b.Position.Y);
+            int right = Math.Max(a.End.X, b.End.X);
+            int bottom = Math.Max(a.End.Y, b.End.Y);
+            Rect2I merged = new(left, top, right - left, bottom - top);
+            regions[first] = CreateRegion(snapshotId, AnalysisRegionKind.Word, merged, BuildMaskRuns(merged, ink, imageWidth), []);
+            regions.RemoveAt(second);
+            i = Math.Max(-1, first - 1);
+        }
     }
 
     private static void AddRun(
@@ -489,7 +876,8 @@ public static class SnapshotAnalyzer
         Band band,
         byte[] ink,
         int imageWidth,
-        int maxRunWidth)
+        int maxRunWidth,
+        byte minimumInk)
     {
         int runWidth = endX - startX + 1;
         if (runWidth > maxRunWidth && kind == AnalysisRegionKind.Glyph)
@@ -499,8 +887,10 @@ public static class SnapshotAnalyzer
         }
         if (runWidth > maxRunWidth)
             return;
-        Rect2I bounds = ExactInkBounds(startX, endX, band.StartY, band.EndY, ink, imageWidth);
+        Rect2I bounds = ExactInkBounds(startX, endX, band.StartY, band.EndY, ink, imageWidth, minimumInk);
         if (bounds.Size.X <= 0 || bounds.Size.Y <= 0)
+            return;
+        if (kind == AnalysisRegionKind.Word && bounds.Size.X < 3)
             return;
         PixelRun[] mask = BuildMaskRuns(bounds, ink, imageWidth);
         regions.Add(CreateRegion(snapshotId, kind, bounds, mask, []));
@@ -546,7 +936,7 @@ public static class SnapshotAnalyzer
                     }
                 }
             }
-            Rect2I bounds = ExactInkBounds(partitionStart, partitionEnd, band.StartY, band.EndY, ink, imageWidth);
+            Rect2I bounds = ExactInkBounds(partitionStart, partitionEnd, band.StartY, band.EndY, ink, imageWidth, DefiniteInk);
             if (bounds.Size.X <= 0 || bounds.Size.Y <= 0)
             {
                 partitionStart = partitionEnd + 1;
@@ -558,7 +948,7 @@ public static class SnapshotAnalyzer
         }
     }
 
-    private static Rect2I ExactInkBounds(int startX, int endX, int startY, int endY, byte[] ink, int width)
+    private static Rect2I ExactInkBounds(int startX, int endX, int startY, int endY, byte[] ink, int width, byte minimumInk)
     {
         int minX = endX + 1;
         int minY = endY + 1;
@@ -568,7 +958,7 @@ public static class SnapshotAnalyzer
         {
             for (int x = startX; x <= endX; x++)
             {
-                if (ink[y * width + x] < DefiniteInk)
+                if (ink[y * width + x] < minimumInk)
                     continue;
                 minX = Math.Min(minX, x);
                 minY = Math.Min(minY, y);
@@ -587,7 +977,7 @@ public static class SnapshotAnalyzer
             int start = -1;
             for (int x = bounds.Position.X; x <= bounds.End.X; x++)
             {
-                bool isInk = x < bounds.End.X && ink[y * imageWidth + x] >= 58;
+                bool isInk = x < bounds.End.X && ink[y * imageWidth + x] >= PlayableInk;
                 if (isInk && start < 0)
                     start = x;
                 else if (!isInk && start >= 0)
@@ -753,7 +1143,23 @@ public static class SnapshotAnalyzer
     private static bool IsColorObjectPixel(Color pixel, Color background)
         => pixel.A >= 0.5f && Chroma(pixel) > 0.16f && ColorDistance(pixel, background) > 0.11f;
 
-    private static int WordGap(Band band) => Math.Clamp(Mathf.RoundToInt((band.EndY - band.StartY + 1) * 0.28f), 2, 7);
+    private static int WordColumnInk(Band band)
+    {
+        int height = band.EndY - band.StartY + 1;
+        // Display headings contain tall curves and diagonals with perfectly
+        // legitimate thin columns. Scaling the requirement upward split those
+        // glyphs; keep their core threshold at the body-text floor and let the
+        // whitespace corridor pass divide genuinely wide phrases afterward.
+        return height >= 24 ? 4 : Math.Clamp(Mathf.RoundToInt(height * 0.21f), 4, 6);
+    }
+    // Bridge only letter-scale whitespace. Large and bold fonts commonly have
+    // one to four completely blank raster columns inside a word; treating any
+    // blank column as a word boundary turns headings into letter fragments.
+    // Real word spaces scale more quickly with text height, so this restrained
+    // tolerance remains well below the earlier phrase-merging threshold.
+    private static int WordGap(Band band)
+        => Math.Clamp(Mathf.RoundToInt((band.EndY - band.StartY + 1) * 0.12f), 1, 4);
+    private static int WordWhitespaceWidth(Band band) => Math.Clamp(Mathf.RoundToInt((band.EndY - band.StartY + 1) * 0.13f), 2, 4);
     private static float NeighborhoodContrast(Image image, int x, int y)
     {
         Color pixel = image.GetPixel(x, y);

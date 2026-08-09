@@ -51,6 +51,19 @@ public sealed class LazyOcrService
         return _labels.TryGetValue(GetKey(region), out label!);
     }
 
+    public void SeedLabel(Rect2 region, string label)
+    {
+        string normalized = NormalizeLabel(label);
+        if (normalized.Length > 0)
+            _labels[GetKey(region)] = normalized;
+    }
+
+    public void ResetRegions()
+    {
+        _labels.Clear();
+        _queued.Clear();
+    }
+
     public void QueueRegion(Rect2 region, Image sample)
     {
         if (_tesseractUnavailable)
@@ -125,8 +138,9 @@ public sealed class LazyOcrService
 
     private static string NormalizeLabel(string raw)
     {
-        string text = Regex.Replace(raw.ToUpperInvariant(), @"[^A-Z0-9'-]+", "");
-        return text.Length > 18 ? text[..18] : text;
+        string text = Regex.Replace(raw.ToUpperInvariant(), @"[^A-Z0-9'-]+", " ").Trim();
+        text = Regex.Replace(text, @"\s+", " ");
+        return text.Length > 36 ? text[..36].TrimEnd() : text;
     }
 
     private string? ResolveTesseractPath()

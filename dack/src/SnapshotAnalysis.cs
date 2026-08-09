@@ -48,7 +48,13 @@ public sealed record AnalysisRegion(
     PixelRun[] InkRuns,
     string[] MemberIds,
     float Confidence
-);
+)
+{
+    public string Label { get; init; } = string.Empty;
+    public WordLabelAuthority LabelAuthority { get; init; } = WordLabelAuthority.Unknown;
+    public string LineId { get; init; } = string.Empty;
+    public int ReadingOrder { get; init; } = -1;
+}
 
 /// <summary>
 /// A coarse, native-coordinate background field. It deliberately stores no
@@ -96,7 +102,9 @@ public sealed class AnalysisRevision
         BackgroundField background,
         byte[] inkConfidence,
         IReadOnlyList<AnalysisRegion> regions,
-        IReadOnlyList<string> appliedGuideIds)
+        IReadOnlyList<string> appliedGuideIds,
+        TextMeshRevision? textMesh = null,
+        string textAnalysisStatus = "")
     {
         Id = id;
         SnapshotId = snapshotId;
@@ -113,6 +121,8 @@ public sealed class AnalysisRevision
             })
             .ToArray();
         AppliedGuideIds = appliedGuideIds.ToArray();
+        TextMesh = textMesh;
+        TextAnalysisStatus = textAnalysisStatus;
         _byKind = Regions.GroupBy(region => region.Kind)
             .ToDictionary(group => group.Key, group => group.ToArray());
         _byId = Regions.ToDictionary(region => region.Id, region => region);
@@ -126,6 +136,8 @@ public sealed class AnalysisRevision
     public byte[] InkConfidence { get; }
     public AnalysisRegion[] Regions { get; }
     public string[] AppliedGuideIds { get; }
+    public TextMeshRevision? TextMesh { get; }
+    public string TextAnalysisStatus { get; }
 
     public IReadOnlyList<AnalysisRegion> OfKind(AnalysisRegionKind kind)
         => _byKind.TryGetValue(kind, out AnalysisRegion[]? regions) ? regions : Array.Empty<AnalysisRegion>();

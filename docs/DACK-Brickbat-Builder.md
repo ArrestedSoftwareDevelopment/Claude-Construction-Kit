@@ -106,7 +106,7 @@ Each target can define:
 - effect/sound profile;
 - persistence policy.
 
-Letter mode removes one accepted glyph region. Word mode removes one accepted word region. A hit must never erase an unrelated adjacent word merely because their bounding boxes touch.
+The 1.0 Brickbat target recipe is **Word only**. The earlier Letter option exposed permissive physical ink components as though they were reconstructed typographic characters; dividers, antialias fragments, and partial strokes could therefore become targets. Letter-level destruction remains an internal effects/projectile capability and a future importer goal, but it does not return as a creator-selectable Brickbat accuracy mode until character identity, collision, OCR association, and erasure share a reviewed reference mask. A word hit must never erase an unrelated adjacent word merely because their bounding boxes touch.
 
 ## Text Clearing
 
@@ -139,7 +139,7 @@ Builder controls:
 
 The default deflection should give deliberate control: center hits return a straighter angle; edge hits produce stronger lateral angles; a minimum vertical/horizontal component prevents boring near-flat or near-vertical loops.
 
-Any document content behind the paddle/drain/serve zone may be neutralized by an explicit reversible **preflight mutation**. The area below a bottom paddle (or beyond the equivalent drain edge) may receive a solid/pattern cover so no source-derived gravity/collision is implied there.
+Any document content behind the paddle/drain/serve zone may be neutralized by an explicit reversible **preflight mutation**. The area below a bottom paddle (or beyond the equivalent drain edge) receives a translucent patterned veil: source pixels remain visibly present for immersion, while target admission and collision still treat the protected lane as non-playable.
 
 ## Multiball
 
@@ -196,6 +196,8 @@ Power-ups are cards with:
 ## Word Ticker and Found Poems
 
 When a destroyed target has a label, push it into the HUD ticker. The current **Found Poem** presentation keeps a rolling `7–10` recognized-word window in destruction order and balances it across three short lines (`2/3/2`, `3/2/3`, `3/3/3`, or `3/4/3`). It deliberately does not claim syllable-perfect haiku; it produces compact accidental office poetry while character/word meaning remains optional. Unknown targets use restrained fallbacks rather than flooding the poem with `TEXT`.
+
+Brickbat's speculative runtime OCR queue stops once the ten-word Found Poem window is full. Exact labels already cached for targets remain usable without further recognition. A packaged `words.json` analysis cache will let authored levels begin in this quiet state immediately; semantic missions, creator recapture, or explicit OCR tools may independently request additional recognition.
 
 The HUD:
 

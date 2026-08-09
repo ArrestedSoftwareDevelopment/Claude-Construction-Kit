@@ -471,7 +471,10 @@ public partial class BrickbatOverlay : Control
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 78), $"BALLS  {_reserveBalls} stock / {_ballPositions.Count} live", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 96), $"MB CD  {Mathf.CeilToInt((float)_multiballCooldownSeconds),2}s", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 114), $"{BrickGranularity.ToString().ToUpperInvariant(),-6} {TextCollisionMode.ToString().ToUpperInvariant()}", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 132), Playfield?.Ocr.StatusText ?? "OCR OFF", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#8A97A5"));
+        string ocrStatus = _recentDestroyedWords.Count >= 10
+            ? "WORD CACHE READY"
+            : Playfield?.Ocr.StatusText ?? "OCR OFF";
+        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 132), ocrStatus, HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#8A97A5"));
         DrawFoundPoem(hud);
     }
 
@@ -553,18 +556,21 @@ public partial class BrickbatOverlay : Control
         if (cover.Size.Y <= 0)
             return;
 
-        DrawRect(cover, new Color("#202A34"), true);
+        // Keep the source document visibly present beneath the protected loss
+        // lane. The region remains non-playable; translucency is presentation,
+        // not a return of targets near or behind the paddle.
+        DrawRect(cover, new Color("#202A34", 0.58f), true);
         if (SidePaddle)
         {
-            DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.Position.X, cover.End.Y), new Color("#8A97A5", 0.72f), 2f);
+            DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.Position.X, cover.End.Y), new Color("#8A97A5", 0.52f), 2f);
             for (float y = cover.Position.Y - cover.Size.X; y < cover.End.Y; y += 18f)
-                DrawLine(new Vector2(cover.Position.X, y), new Vector2(cover.End.X, y + cover.Size.X), new Color("#52606D", 0.35f), 1f);
+                DrawLine(new Vector2(cover.Position.X, y), new Vector2(cover.End.X, y + cover.Size.X), new Color("#52606D", 0.20f), 1f);
             return;
         }
 
-        DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.End.X, cover.Position.Y), new Color("#8A97A5", 0.72f), 2f);
+        DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.End.X, cover.Position.Y), new Color("#8A97A5", 0.52f), 2f);
         for (float x = cover.Position.X - cover.Size.Y; x < cover.End.X; x += 18f)
-            DrawLine(new Vector2(x, cover.Position.Y), new Vector2(x + cover.Size.Y, cover.End.Y), new Color("#52606D", 0.35f), 1f);
+            DrawLine(new Vector2(x, cover.Position.Y), new Vector2(x + cover.Size.Y, cover.End.Y), new Color("#52606D", 0.20f), 1f);
     }
 
     private Rect2 GetPaddleApronRect(Rect2 bounds)
@@ -772,7 +778,10 @@ public partial class BrickbatOverlay : Control
 
     private void QueueNearbyOcrTargets()
     {
-        if (Playfield is null || _bricks.Count == 0)
+        // The rolling poem is Brickbat's only speculative OCR consumer today.
+        // Once its semantic window is full, stop background recognition; exact
+        // cached labels continue to resolve at impact with no additional work.
+        if (Playfield is null || _bricks.Count == 0 || _recentDestroyedWords.Count >= 10)
             return;
 
         for (int queued = 0; queued < 2; queued++)
@@ -823,6 +832,12 @@ public partial class BrickbatOverlay : Control
         if (target.CanOcr && Playfield.Ocr.TryGetLabel(target.Bounds, out string label))
             return new TargetLabelResolution(label, "ocr-exact");
 
+        // Stable word targets must never borrow another region's recognized
+        // label. If lazy OCR has not completed for this exact rectangle, an
+        // unread result is more truthful and avoids contaminating the poem.
+        if (target.CanOcr && target.RegionId is not null)
+            return new TargetLabelResolution(null, "unread");
+
         // A physical letter/glyph target must not borrow the label of an entire
         // nearby word. Character-aware OCR needs an explicit character mapping;
         // until then, unread is more truthful than mixing the two granularities.
@@ -853,9 +868,15 @@ public partial class BrickbatOverlay : Control
         if (string.IsNullOrWhiteSpace(label))
             return;
 
-        _recentDestroyedWords.Insert(0, label);
-        while (_recentDestroyedWords.Count > 10)
-            _recentDestroyedWords.RemoveAt(_recentDestroyedWords.Count - 1);
+        // OCR may truthfully return several tokens when a provisional geometry
+        // target still spans a phrase. Keep those boundaries in the poem rather
+        // than welding the phrase into a synthetic word such as ANDGAME.
+        foreach (string token in label.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            _recentDestroyedWords.Insert(0, token);
+            while (_recentDestroyedWords.Count > 10)
+                _recentDestroyedWords.RemoveAt(_recentDestroyedWords.Count - 1);
+        }
     }
 
     private void FireLaser()

@@ -44,12 +44,25 @@ public static class WorkingCloneMutationService
         foreach (AnalysisRegion glyph in glyphs)
         {
             Rect2I glyphDirty = glyph.Bounds.Grow(1).Intersection(imageBounds);
-            pixelsChanged += RestoreAnalyzedInk(frame, glyphDirty);
+            if (targetRegion.Kind != AnalysisRegionKind.Word)
+                pixelsChanged += RestoreAnalyzedInk(frame, glyphDirty);
             frame.RegionState.Deactivate(glyph.Id);
-            dirty = Union(dirty, glyphDirty);
+            if (targetRegion.Kind != AnalysisRegionKind.Word)
+                dirty = Union(dirty, glyphDirty);
         }
 
-        if (glyphs.Length == 0 && frame.RegionState.IsActive(targetRegion.Id))
+        // Member glyphs maintain cross-playset state, but the authoritative
+        // Word rectangle owns visual cleanup. A final regional pass removes
+        // antialias and stroke pixels missed by permissive glyph partitions,
+        // which was especially visible on tinted panes and display headings.
+        if (targetRegion.Kind == AnalysisRegionKind.Word && frame.RegionState.IsActive(targetRegion.Id))
+        {
+            Rect2I wordDirty = targetRegion.Bounds.Grow(1).Intersection(imageBounds);
+            Color wordBackground = EstimateInteriorBackground(frame, targetRegion.Bounds);
+            pixelsChanged += RestoreOwnedInk(frame, targetRegion.InkRuns, wordDirty, wordBackground);
+            dirty = Union(dirty, wordDirty);
+        }
+        else if (glyphs.Length == 0 && frame.RegionState.IsActive(targetRegion.Id))
         {
             Rect2I fallback = targetRegion.Bounds.Grow(1).Intersection(imageBounds);
             pixelsChanged += RestoreAnalyzedInk(frame, fallback);
@@ -95,8 +108,13 @@ public static class WorkingCloneMutationService
 
     private static int RestoreAnalyzedInk(CapturedPageFrame frame, Rect2I bounds)
     {
-        int changed = 0;
         Color background = EstimateLocalBackground(frame, bounds);
+        return RestoreAnalyzedInk(frame, bounds, background);
+    }
+
+    private static int RestoreAnalyzedInk(CapturedPageFrame frame, Rect2I bounds, Color background)
+    {
+        int changed = 0;
         for (int y = bounds.Position.Y; y < bounds.End.Y; y++)
         {
             for (int x = bounds.Position.X; x < bounds.End.X; x++)
@@ -112,6 +130,64 @@ public static class WorkingCloneMutationService
             }
         }
         return changed;
+    }
+
+    private static int RestoreOwnedInk(CapturedPageFrame frame, IReadOnlyList<PixelRun> runs, Rect2I bounds, Color background)
+    {
+        HashSet<int> pixels = [];
+        int width = frame.PixelSize.X;
+        foreach (PixelRun run in runs)
+        {
+            for (int x = run.StartX; x < run.StartX + run.Length; x++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int px = x + dx;
+                        int py = run.Y + dy;
+                        if (!bounds.HasPoint(new Vector2I(px, py)) || frame.Analysis.InkAt(px, py) < 24)
+                            continue;
+                        pixels.Add(py * width + px);
+                    }
+                }
+            }
+        }
+
+        int changed = 0;
+        foreach (int index in pixels)
+        {
+            int x = index % width;
+            int y = index / width;
+            Color current = frame.Image.GetPixel(x, y);
+            if (ColorDistance(current, background) < 0.018f)
+                continue;
+            frame.Image.SetPixel(x, y, background);
+            changed++;
+        }
+        return changed;
+    }
+
+    private static Color EstimateInteriorBackground(CapturedPageFrame frame, Rect2I innerBounds)
+    {
+        Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
+        Rect2I sampleBounds = innerBounds.Grow(2).Intersection(imageBounds);
+        Dictionary<int, ColorAccumulator> buckets = [];
+        for (int y = sampleBounds.Position.Y; y < sampleBounds.End.Y; y++)
+        {
+            for (int x = sampleBounds.Position.X; x < sampleBounds.End.X; x++)
+            {
+                Color sample = frame.OriginalImage.GetPixel(x, y);
+                int key = Quantize(sample);
+                buckets.TryGetValue(key, out ColorAccumulator accumulator);
+                accumulator.Add(sample);
+                buckets[key] = accumulator;
+            }
+        }
+
+        if (buckets.Count == 0)
+            return frame.Analysis.Background.At(innerBounds.GetCenter().X, innerBounds.GetCenter().Y);
+        return buckets.Values.OrderByDescending(bucket => bucket.Count).First().Average();
     }
 
     private static Color EstimateLocalBackground(CapturedPageFrame frame, Rect2I innerBounds)

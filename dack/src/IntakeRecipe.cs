@@ -49,7 +49,11 @@ public sealed record IntakeRegionGuide(
     bool Accepted,
     Rect2 Bounds,
     string Role
-) : IntakeGuide(Id, Label, Authority, Accepted);
+) : IntakeGuide(Id, Label, Authority, Accepted)
+{
+    public string TextLabel { get; init; } = string.Empty;
+    public WordLabelAuthority TextLabelAuthority { get; init; } = WordLabelAuthority.Unknown;
+}
 
 public sealed record IntakeRecipe(
     string Id,

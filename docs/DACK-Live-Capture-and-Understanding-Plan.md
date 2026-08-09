@@ -6,6 +6,8 @@
 
 ## RAD implementation checkpoint — 2026-08-09
 
+> **Importer replacement decision:** The detector-first, rectangle-centric intake sequence in this document is superseded for text intake by [DACK OCR-Guided Snapshot Import Revamp](DACK-OCR-Guided-Snapshot-Import-Revamp.md). The replacement uses structured page-layout OCR plus native-pixel validation to build one planar line/point mesh. Paragraph/structural regions remain separate layers; blank space can never become an automatic object. This document remains authoritative for capture ownership, immutable Snapshots, Working Clone separation, refresh policy, performance/safety boundaries, and the broader environment model.
+
 The first native-resolution vertical slice now exists in the Godot RAD:
 
 - `SnapshotBaseline.Admit` assigns a content-addressed Snapshot identity and retains the untouched RGBA8 native pixel dimensions.
@@ -112,7 +114,22 @@ The Workbench provides independent guide layers:
 
 A rectangular grid records origin, cell width/height, rows/columns, rotation, and snapping. A hex grid records origin, radius, pointy/flat orientation, rotation, and bounds. These are guides and optional gameplay topology; they never resample or overwrite Snapshot pixels. Ordinary UI must not be forced into a grid when `None` is the more truthful interpretation.
 
+For document intake, “grid” is most usefully understood as a **nested rectangle hierarchy**, not merely evenly repeated cells. A pane contains block rectangles; a paragraph or heading block contains line rectangles; each line contains provisional word rectangles; and a fixed-width line may optionally contain character-cell rectangles. Automatic analysis proposes every level it can. The creator can move, resize, split, join, add, delete, or lock any rectangle, with parent edits transforming children until explicitly detached. Once word rectangles are accepted, OCR runs against those exact bounds and registers its labels back to their stable region IDs. This makes perfect manual correction possible without requiring the creator to redraw every automatically correct word.
+
 The RAD now reserves this seam explicitly through `IntakeRecipe`, `IntakeGridGuide`, `IntakeRegionGuide`, `AnalysisGuideHints`, and `IIntakeAnalysisGuideContributor`. A future rectangular/hex workbench contributes accepted foreground/background/object hints at analysis time. Empty recipes remain fully valid, so capture, OCR, and geometry discovery never depend on a grid. Grid dragging and rendering therefore stay a separate UI/tool module while its saved evidence composes through the common recipe.
+
+The first functional version is the full-screen **Snapshot Workshop**. It behaves as a separate application workspace inside DACK: opening it closes the Cockpit, gives the immutable Snapshot nearly the entire display, and presents its own capture/intake commands, close control, status strip, and correction tools. Its text-intake canvas is deliberately only a variable-width orthogonal grid: one top/bottom horizontal pair per detected text-row segment and vertical separators at each word edge. It does not overlay paragraph, panel, window, or object rectangles, and it breaks horizontal grid runs across large whitespace so separate panes never acquire one giant spanning box. Structural-region review is a separate future surface. Pan/zoom remain derived views; grid cells remain strict native Snapshot coordinates. The creator can select, move, resize, pixel-nudge, add, delete, split, and merge word cells. `Commit Word Map` converts the surviving cells into `CreatorConfirmed` word guides, replaces the automatic word layer, clears stale OCR registrations, rebuilds the shared playfield profile, and saves a Snapshot-bound `.dackintake.json` recipe beside the local Snapshot history. Collision, erasure, subsequent OCR samples, and the next launch then use the same exact geometry.
+
+This should remain one internal workspace rather than a separate executable during RAD development. The UI and workflow are isolated, but the core types and analysis code remain shared with DACK so there is only one implementation of Snapshot identity, recipes, region IDs, OCR registration, clone mutation, and level serialization. The extraction seam is deliberate:
+
+```text
+Snapshot Workshop UI (Godot workspace now; optional standalone shell later)
+  -> DACK.Intake.Core (SnapshotBaseline, IntakeRecipe, guide editing/validation)
+  -> DACK.Analysis.Core (candidate and committed AnalysisRevision)
+  -> versioned level package / DACK runtime
+```
+
+A standalone capture/import utility becomes worthwhile only after the correction vocabulary and package contract stabilize, or when batch processing/headless ingestion becomes a real user need. It must consume the same core library and emit the same versioned recipe rather than fork the importer.
 
 Workbench authorship lives in an independent, versioned `IntakeRecipe`, because guides and seeds may exist before any detector region exists. Each guide has a stable ID, Snapshot binding/transform, geometry, role/label, authority, accepted state, and undo history. Creator evidence outranks detector guesses, survives Save/Load, and can be mapped/reviewed during an explicit source refresh.
 
