@@ -164,6 +164,7 @@ Intent:
 
 - Stable workspace tabs are **Overview, Player, Actors, World, Logic, Effects, Assets, Understand**. One displays its page; inactive pages reduce to compact tab names.
 - The family/preset switcher independently selects Side View/Platformer, Paddle/Brickbat, Ball/Pinball, Overhead, and later Grid/Text, Route/Flow, or Ambient.
+- Every score/status HUD is a movable level object in Build mode, including Platformer, Brickbat, and Pinball displays. Gameplay mode releases pointer capture so a HUD never steals paddle, flipper, movement, or firing input. Automatic whitespace placement remains a resettable default, not a permanent lock.
 - A family contributes shelf groups, property schemas, overlays, rules, diagnostics, and HUD declarations inside stable workspaces; it does not create a second tab grammar.
 - Inspector is the exception: it stays docked beside the active tab so selected-object details remain visible while the creator changes toolsets.
 - Switching the active family/preset filters the workspace without resetting the source, clone, mutations, or placed objects.
@@ -237,8 +238,17 @@ Button sizing rule:
 
 - Buttons should not stretch to fill the available width by default.
 - Buttons should size to their label/content and sit in compact rows.
-- Cards, shelves, panels, text fields, previews, and sliders may expand when their job benefits from it.
+- Shelves, panels, text fields, previews, and sliders may expand when their job benefits from it. Individual Cards remain bounded unless they are explicitly a large map/level-preview Card.
 - A full-width button should be an explicit exception for a large primary action, not the normal control style.
+
+Card sizing rule:
+
+- A Card must read immediately as a discrete, draggable object: bounded width, visible border/radius, stable internal padding, and a recognizable card-like proportion.
+- Standard asset/actor/object Cards use a common compact width. Wider shelf space creates additional wrapped columns; it does not stretch existing Cards.
+- Narrow shelves fall back to one card column and horizontal overflow is avoided. Large collections scroll vertically or paginate/filter.
+- Titles ellipsize, supporting text wraps within a bounded line count, and actions remain compact. Unbounded prose belongs in the Inspector or definition editor.
+- Card Slots follow the same bounded geometry so a composition surface reads as Cards connected to Cards, not as full-width form rows.
+- Full-width treatment is reserved for true containers and spatial artifacts: document canvases, timelines, route maps, level previews, and intentionally expanded detail views.
 
 ### Left Shelf
 

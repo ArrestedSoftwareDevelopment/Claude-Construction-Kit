@@ -1832,7 +1832,7 @@ public partial class Main : Control
 
     private void OnPlatformerHudInput(InputEvent inputEvent)
     {
-        if (!_editorMode)
+        if (!_editorMode || !_cockpit.Visible)
             return;
 
         if (inputEvent is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
@@ -2090,22 +2090,7 @@ public partial class Main : Control
         shell.AddSection("Markers & Logic", "zones, triggers, protection", logic);
 
         VBoxContainer text = FamilySectionBody();
-
-        Button grain = Button(_brickbatOverlay.BrickGranularity == TextObjectGranularity.Letter ? "Targets: Letters" : "Targets: Words");
-        grain.Pressed += () =>
-        {
-            _brickbatOverlay.BrickGranularity = _brickbatOverlay.BrickGranularity == TextObjectGranularity.Letter
-                ? TextObjectGranularity.Word
-                : TextObjectGranularity.Letter;
-            grain.Text = _brickbatOverlay.BrickGranularity == TextObjectGranularity.Letter ? "Targets: Letters" : "Targets: Words";
-            SetPlaysetMode(PlaysetMode.Brickbat);
-            _brickbatOverlay.ResetGame();
-            MarkSessionDirty("Brickbat text target granularity changed");
-            _inspectorText.Text = _brickbatOverlay.BrickGranularity == TextObjectGranularity.Letter
-                ? "Brickbat target grain set to letters. Fine-grained page destruction; OCR labels can still bleed in from nearby word regions."
-                : "Brickbat target grain set to words. Larger targets, +50 scoring, stronger Word Sense / found-poem behavior.";
-        };
-        text.AddChild(grain);
+        text.AddChild(CockpitNote("Word targets are the Brickbat baseline. Experimental ink components are no longer exposed as single-letter targets until character reconstruction can meet the same collision/OCR/erasure accuracy standard."));
 
         Button textCollision = Button(_brickbatOverlay.TextCollisionMode == TextCollisionMode.Bounce ? "Text Physics: Bounce" : "Text Physics: Pierce");
         textCollision.Pressed += () =>
@@ -2117,11 +2102,11 @@ public partial class Main : Control
             SetPlaysetMode(PlaysetMode.Brickbat);
             MarkSessionDirty("Brickbat text collision rule changed");
             _inspectorText.Text = _brickbatOverlay.TextCollisionMode == TextCollisionMode.Bounce
-                ? "Brickbat text collision set to Bounce. Letters/words act like solid targets and deflect the ball."
+                ? "Brickbat text collision set to Bounce. Accepted words act like solid targets and deflect the ball."
                 : "Brickbat text collision set to Pierce. The ball erases and scores text but keeps traveling through it.";
         };
         text.AddChild(textCollision);
-        text.AddChild(CockpitNote("OCR remains lazy and optional; letter/word geometry continues working without recognized text."));
+        text.AddChild(CockpitNote("OCR remains lazy and optional; accepted word geometry continues working without recognized text."));
         shell.AddSection("Text & Source", "targets, OCR, erasure", text, expanded: true);
 
         VBoxContainer rules = FamilySectionBody();
@@ -5721,9 +5706,16 @@ public partial class Main : Control
         _playfield.EditorMode = _editorMode;
         _playfield.ShowEditorOnlyObjects = _editorMode;
         _playfield.SimulationPaused = _simulationFrozen;
+        bool hudEditing = _editorMode && _cockpit.Visible && !_sidebar.Visible;
+        if (_platformerHud is not null)
+            _platformerHud.MouseFilter = hudEditing ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
+        _brickbatOverlay.HudEditable = hudEditing;
         _brickbatOverlay.Paused = _editorMode || _simulationFrozen || _playsetMode != PlaysetMode.Brickbat;
         if (_pinballOverlay is not null)
+        {
+            _pinballOverlay.HudEditable = hudEditing;
             _pinballOverlay.Paused = _editorMode || _simulationFrozen || _playsetMode != PlaysetMode.Pinball;
+        }
 
         foreach (ActorView actor in _actors)
         {

@@ -1,6 +1,9 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
 
 namespace Dack;
 
@@ -28,13 +31,16 @@ public partial class BrickbatOverlay : Control
     private double _laserFlashSeconds;
     private double _laserDelaySeconds = -1;
     private double _multiballCooldownSeconds;
+    private string? _destructionTranscriptPath;
+    private int _destructionSequence;
+    private DateTime _roundStartedUtc;
     private readonly RandomNumberGenerator _random = new();
 
     public PlayfieldSurface Playfield { get; set; } = null!;
     public IReadOnlyList<ActorView> Actors { get; set; } = Array.Empty<ActorView>();
     public bool Paused { get; set; } = true;
     public bool SidePaddle { get; set; }
-    public TextObjectGranularity BrickGranularity { get; set; } = TextObjectGranularity.Letter;
+    public TextObjectGranularity BrickGranularity => TextObjectGranularity.Word;
     public TextCollisionMode TextCollisionMode { get; set; } = TextCollisionMode.Bounce;
     public bool OnomatopoeiaEnabled
     {
@@ -165,16 +171,29 @@ public partial class BrickbatOverlay : Control
         if (Playfield is not null)
         {
             Rect2 playBounds = Playfield.PlayBounds;
-            foreach (Rect2 platform in Playfield.GetTextObjectRegions(BrickGranularity))
+            UpdatePaddle();
+            Rect2 paddleApron = GetPaddleApronRect(playBounds);
+            PlayfieldAnalysisTarget[] textTargets = Playfield.GetTextObjectTargets(BrickGranularity);
+            foreach (PlayfieldAnalysisTarget platform in textTargets)
             {
-                if (platform.Size.X >= 3f && platform.Position.Y > playBounds.Position.Y + 40f && platform.Position.Y < playBounds.End.Y - 80f)
-                    _bricks.Add(new BrickbatTarget(platform, BrickGranularity == TextObjectGranularity.Word, null, null));
+                if (platform.Bounds.Size.X >= 3f
+                    && platform.Bounds.Position.Y > playBounds.Position.Y + 2f
+                    && !platform.Bounds.Intersects(paddleApron, true))
+                    _bricks.Add(new BrickbatTarget(
+                        platform.Bounds,
+                        BrickGranularity == TextObjectGranularity.Word,
+                        null,
+                        null,
+                        BrickGranularity == TextObjectGranularity.Word ? "word" : "letter",
+                        platform.RegionId));
             }
 
-            foreach (Rect2 anchor in Playfield.GetTextObjectRegions(TextObjectGranularity.BonusAnchor))
+            foreach (PlayfieldAnalysisTarget anchor in Playfield.GetDestructibleObjectTargets())
             {
-                if (anchor.Position.Y > playBounds.Position.Y + 30f && anchor.Position.Y < playBounds.End.Y - 70f)
-                    _bricks.Add(new BrickbatTarget(anchor, false, null, null));
+                if (anchor.Bounds.Position.Y > playBounds.Position.Y + 2f
+                    && !anchor.Bounds.Intersects(paddleApron, true)
+                    && !OverlapsAcceptedText(anchor.Bounds, textTargets))
+                    _bricks.Add(new BrickbatTarget(anchor.Bounds, false, null, null, "object", anchor.RegionId));
             }
 
             foreach (ActorView actor in Actors)
@@ -183,10 +202,13 @@ public partial class BrickbatOverlay : Control
                     continue;
 
                 Rect2 actorBounds = new(actor.Position, actor.Size);
-                if (actorBounds.Size.X < 4f || actorBounds.Size.Y < 4f || !actorBounds.Intersects(playBounds, true))
+                if (actorBounds.Size.X < 4f
+                    || actorBounds.Size.Y < 4f
+                    || !actorBounds.Intersects(playBounds, true)
+                    || actorBounds.Intersects(paddleApron, true))
                     continue;
 
-                _bricks.Add(new BrickbatTarget(actorBounds.Grow(-Mathf.Min(actorBounds.Size.X, actorBounds.Size.Y) * 0.12f), false, actor, actor.ActorName));
+                _bricks.Add(new BrickbatTarget(actorBounds.Grow(-Mathf.Min(actorBounds.Size.X, actorBounds.Size.Y) * 0.12f), false, actor, actor.ActorName, "actor", null));
             }
         }
 
@@ -199,6 +221,7 @@ public partial class BrickbatOverlay : Control
         _score = 0;
         _hits = 0;
         _recentDestroyedWords.Clear();
+        BeginDestructionTranscript();
         _laserStrength = 0;
         _laserFlashSeconds = 0;
         _laserDelaySeconds = -1;
@@ -261,9 +284,9 @@ public partial class BrickbatOverlay : Control
                 ballVelocity.Y = -Mathf.Abs(ballVelocity.Y);
             }
 
-            if (ballPosition.Y <= bounds.Position.Y + 35f)
+            if (ballPosition.Y <= bounds.Position.Y + 5f)
             {
-                ballPosition.Y = bounds.Position.Y + 35f;
+                ballPosition.Y = bounds.Position.Y + 5f;
                 ballVelocity.Y = Mathf.Abs(ballVelocity.Y);
             }
 
@@ -282,24 +305,13 @@ public partial class BrickbatOverlay : Control
                 ApplyBallSpeedTiers();
             }
 
-            for (int i = _bricks.Count - 1; i >= 0; i--)
+            int hitTargetIndex = FindBestBallTarget(ball);
+            if (hitTargetIndex >= 0)
             {
-                if (!ball.Intersects(_bricks[i].Bounds, true))
-                    continue;
-
-                if (_bricks[i].Actor is null && Playfield is not null && !Playfield.IsTextRegionStillActive(_bricks[i].Bounds))
-                {
-                    _bricks.RemoveAt(i);
-                    continue;
-                }
-
                 if (TextCollisionMode == TextCollisionMode.Bounce)
-                    BounceFrom(_bricks[i].Bounds, ref ballPosition, ref ballVelocity);
+                    BounceFrom(_bricks[hitTargetIndex].Bounds, ref ballPosition, ref ballVelocity);
 
-                HitBrick(i, ballPosition);
-
-                if (TextCollisionMode == TextCollisionMode.Bounce)
-                    break;
+                HitBrick(hitTargetIndex, ballPosition);
             }
 
             _ballPositions[ballIndex] = ballPosition;
@@ -352,7 +364,7 @@ public partial class BrickbatOverlay : Control
     {
         BrickbatTarget brick = _bricks[brickIndex];
         string? label = TryGetTargetLabel(brick);
-        RemoveBrickCluster(brickIndex, brick.Bounds.Grow(4f));
+        RemoveBrickAt(brickIndex);
 
         bool actorTarget = brick.Actor is not null;
         int points = actorTarget ? 100 : BrickGranularity == TextObjectGranularity.Word ? 50 : 10;
@@ -458,10 +470,59 @@ public partial class BrickbatOverlay : Control
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 60), $"LEFT   {_bricks.Count}", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 78), $"BALLS  {_reserveBalls} stock / {_ballPositions.Count} live", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 96), $"MB CD  {Mathf.CeilToInt((float)_multiballCooldownSeconds),2}s", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 114), $"TEXT   {TextCollisionMode.ToString().ToUpperInvariant()}", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
+        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 114), $"{BrickGranularity.ToString().ToUpperInvariant(),-6} {TextCollisionMode.ToString().ToUpperInvariant()}", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
         DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 132), Playfield?.Ocr.StatusText ?? "OCR OFF", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#8A97A5"));
-        if (_recentDestroyedWords.Count > 0)
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 150), string.Join(" / ", _recentDestroyedWords), HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#FFF0A8"));
+        DrawFoundPoem(hud);
+    }
+
+    private void DrawFoundPoem(Rect2 hud)
+    {
+        if (_recentDestroyedWords.Count == 0)
+        {
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), "FOUND POEM  0/7", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#8A97A5"));
+            return;
+        }
+
+        if (_recentDestroyedWords.Count < 7)
+        {
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count}/7", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FF2BD6"));
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174), string.Join("  ", WordsInReadingOrder()), HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FFF0A8"));
+            return;
+        }
+
+        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count} WORDS", HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FF2BD6"));
+        string[] lines = BuildFoundPoemLines();
+        for (int i = 0; i < lines.Length; i++)
+            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174 + i * 17), lines[i], HorizontalAlignment.Left, hud.Size.X - 24, 11, new Color("#FFF0A8"));
+    }
+
+    private string[] BuildFoundPoemLines()
+    {
+        string[] words = WordsInReadingOrder();
+        int[] lineLengths = words.Length switch
+        {
+            7 => [2, 3, 2],
+            8 => [3, 2, 3],
+            9 => [3, 3, 3],
+            _ => [3, 4, 3]
+        };
+        string[] lines = new string[3];
+        int wordIndex = 0;
+        for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+        {
+            int count = Math.Min(lineLengths[lineIndex], words.Length - wordIndex);
+            lines[lineIndex] = string.Join("  ", words, wordIndex, count);
+            wordIndex += count;
+        }
+        return lines;
+    }
+
+    private string[] WordsInReadingOrder()
+    {
+        string[] words = new string[_recentDestroyedWords.Count];
+        for (int i = 0; i < _recentDestroyedWords.Count; i++)
+            words[i] = _recentDestroyedWords[_recentDestroyedWords.Count - 1 - i];
+        return words;
     }
 
     private Rect2 GetHudRectForDraw()
@@ -484,46 +545,190 @@ public partial class BrickbatOverlay : Control
 
     private void DrawDeadZoneCover()
     {
-        if (Playfield is null || SidePaddle)
+        if (Playfield is null)
             return;
 
         Rect2 bounds = Playfield.PlayBounds;
-        Rect2 cover = new(bounds.Position.X, _paddle.End.Y + 4f, bounds.Size.X, Mathf.Max(0, bounds.End.Y - _paddle.End.Y - 4f));
+        Rect2 cover = GetPaddleApronRect(bounds);
         if (cover.Size.Y <= 0)
             return;
 
-        DrawRect(cover, new Color("#202A34", 0.96f), true);
-        for (float x = cover.Position.X; x < cover.End.X; x += 18f)
+        DrawRect(cover, new Color("#202A34"), true);
+        if (SidePaddle)
+        {
+            DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.Position.X, cover.End.Y), new Color("#8A97A5", 0.72f), 2f);
+            for (float y = cover.Position.Y - cover.Size.X; y < cover.End.Y; y += 18f)
+                DrawLine(new Vector2(cover.Position.X, y), new Vector2(cover.End.X, y + cover.Size.X), new Color("#52606D", 0.35f), 1f);
+            return;
+        }
+
+        DrawLine(new Vector2(cover.Position.X, cover.Position.Y), new Vector2(cover.End.X, cover.Position.Y), new Color("#8A97A5", 0.72f), 2f);
+        for (float x = cover.Position.X - cover.Size.Y; x < cover.End.X; x += 18f)
             DrawLine(new Vector2(x, cover.Position.Y), new Vector2(x + cover.Size.Y, cover.End.Y), new Color("#52606D", 0.35f), 1f);
     }
 
-    private void RemoveBrickCluster(int brickIndex, Rect2 blastRegion)
+    private Rect2 GetPaddleApronRect(Rect2 bounds)
     {
-        if (brickIndex >= 0 && brickIndex < _bricks.Count)
+        // Reserve roughly the nearest tenth of the page so document fragments can
+        // never masquerade as targets in the paddle's operating/loss region.
+        if (SidePaddle)
         {
-            RemoveTargetFromPlayfield(_bricks[brickIndex]);
-            _bricks.RemoveAt(brickIndex);
+            float width = Mathf.Clamp(bounds.Size.X * 0.09f, 64f, 104f);
+            return new Rect2(bounds.End.X - width, bounds.Position.Y, width, bounds.Size.Y);
+        }
+
+        float height = Mathf.Clamp(bounds.Size.Y * 0.09f, 72f, 108f);
+        return new Rect2(bounds.Position.X, bounds.End.Y - height, bounds.Size.X, height);
+    }
+
+    private int FindBestBallTarget(Rect2 ball)
+    {
+        int bestIndex = -1;
+        int bestPriority = int.MaxValue;
+        float bestArea = float.PositiveInfinity;
+        string preferredTextKind = BrickGranularity == TextObjectGranularity.Word ? "word" : "letter";
+
+        if (Playfield is not null)
+        {
+            for (int i = _bricks.Count - 1; i >= 0; i--)
+            {
+                if (_bricks[i].Actor is null
+                    && (_bricks[i].RegionId is string regionId
+                        ? !Playfield.IsAnalysisRegionActive(regionId)
+                        : !Playfield.IsTextRegionStillActive(_bricks[i].Bounds)))
+                    _bricks.RemoveAt(i);
+            }
         }
 
         for (int i = _bricks.Count - 1; i >= 0; i--)
         {
-            if (!_bricks[i].Bounds.Intersects(blastRegion, true))
+            BrickbatTarget target = _bricks[i];
+            if (!ball.Intersects(target.Bounds, true))
                 continue;
 
-            RemoveTargetFromPlayfield(_bricks[i]);
-            _bricks.RemoveAt(i);
+            int priority = target.Actor is not null
+                ? 0
+                : target.Kind == preferredTextKind
+                    ? 1
+                    : 2;
+            float area = Mathf.Max(1f, target.Bounds.Size.X * target.Bounds.Size.Y);
+            if (priority > bestPriority || (priority == bestPriority && area >= bestArea))
+                continue;
+
+            bestIndex = i;
+            bestPriority = priority;
+            bestArea = area;
         }
+
+        return bestIndex;
     }
 
-    private void RemoveTargetFromPlayfield(BrickbatTarget target)
+    private static bool OverlapsAcceptedText(Rect2 objectBounds, IReadOnlyList<PlayfieldAnalysisTarget> textTargets)
     {
+        float objectArea = Mathf.Max(1f, objectBounds.Size.X * objectBounds.Size.Y);
+        float coveredArea = 0f;
+        foreach (PlayfieldAnalysisTarget textTarget in textTargets)
+        {
+            Rect2 overlap = objectBounds.Intersection(textTarget.Bounds);
+            if (overlap.Size.X <= 0f || overlap.Size.Y <= 0f)
+                continue;
+
+            coveredArea += overlap.Size.X * overlap.Size.Y;
+            if (objectBounds.HasPoint(textTarget.Bounds.GetCenter()) && coveredArea / objectArea >= 0.035f)
+                return true;
+        }
+        return coveredArea / objectArea >= 0.08f;
+    }
+
+    private void RemoveBrickAt(int brickIndex)
+    {
+        if (brickIndex < 0 || brickIndex >= _bricks.Count)
+            return;
+
+        RemoveTargetFromPlayfield(_bricks[brickIndex]);
+        _bricks.RemoveAt(brickIndex);
+    }
+
+    private void RemoveTargetFromPlayfield(BrickbatTarget target, string cause = "impact")
+    {
+        AppendDestructionTranscript(target, cause);
         if (target.Actor is not null)
         {
             target.Actor.Visible = false;
             return;
         }
 
-        Playfield?.EraseDocumentText(target.Bounds);
+        if (target.RegionId is string regionId)
+            Playfield?.EraseAnalysisRegion(regionId, target.Bounds);
+        else
+            Playfield?.EraseDocumentText(target.Bounds);
+    }
+
+    private void BeginDestructionTranscript()
+    {
+        _destructionSequence = 0;
+        _roundStartedUtc = DateTime.UtcNow;
+        _destructionTranscriptPath = null;
+
+        try
+        {
+            string projectRoot = ProjectSettings.GlobalizePath("res://");
+            string directory = Path.GetFullPath(Path.Combine(projectRoot, "snapshots"));
+            Directory.CreateDirectory(directory);
+            _destructionTranscriptPath = Path.Combine(directory, "brickbat-destruction-latest.txt");
+
+            StringBuilder header = new();
+            header.AppendLine("DACK BRICKBAT DESTRUCTION TRANSCRIPT");
+            header.AppendLine($"Started UTC: {_roundStartedUtc:O}");
+            header.AppendLine($"Snapshot ID: {Playfield?.SnapshotId ?? string.Empty}");
+            header.AppendLine($"Granularity: {BrickGranularity}");
+            header.AppendLine($"Text collision: {TextCollisionMode}");
+            header.AppendLine();
+            header.AppendLine("SEQ\tSECONDS\tCAUSE\tTARGET\tLABEL_SOURCE\tLABEL\tX\tY\tWIDTH\tHEIGHT");
+            File.WriteAllText(_destructionTranscriptPath, header.ToString(), Encoding.UTF8);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            GD.PushWarning($"Brickbat destruction transcript could not be created: {exception.Message}");
+            _destructionTranscriptPath = null;
+        }
+    }
+
+    private void AppendDestructionTranscript(BrickbatTarget target, string cause)
+    {
+        if (string.IsNullOrWhiteSpace(_destructionTranscriptPath))
+            return;
+
+        TargetLabelResolution resolution = ResolveTargetLabel(target);
+        string label = SanitizeTranscriptField(resolution.Label ?? "[UNREAD]");
+        Rect2 bounds = target.Bounds;
+        double elapsedSeconds = Math.Max(0d, (DateTime.UtcNow - _roundStartedUtc).TotalSeconds);
+        string line = string.Join('\t',
+            (++_destructionSequence).ToString(CultureInfo.InvariantCulture),
+            elapsedSeconds.ToString("0.000", CultureInfo.InvariantCulture),
+            SanitizeTranscriptField(cause),
+            target.Kind,
+            resolution.Source,
+            label,
+            bounds.Position.X.ToString("0.0", CultureInfo.InvariantCulture),
+            bounds.Position.Y.ToString("0.0", CultureInfo.InvariantCulture),
+            bounds.Size.X.ToString("0.0", CultureInfo.InvariantCulture),
+            bounds.Size.Y.ToString("0.0", CultureInfo.InvariantCulture));
+
+        try
+        {
+            File.AppendAllText(_destructionTranscriptPath, line + System.Environment.NewLine, Encoding.UTF8);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            GD.PushWarning($"Brickbat destruction transcript stopped: {exception.Message}");
+            _destructionTranscriptPath = null;
+        }
+    }
+
+    private static string SanitizeTranscriptField(string value)
+    {
+        return value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
     }
 
     private void LaunchReserveBall(Rect2 bounds)
@@ -607,14 +812,25 @@ public partial class BrickbatOverlay : Control
 
     private string? TryGetTargetLabel(BrickbatTarget target)
     {
+        return ResolveTargetLabel(target).Label;
+    }
+
+    private TargetLabelResolution ResolveTargetLabel(BrickbatTarget target)
+    {
         if (!string.IsNullOrWhiteSpace(target.Label))
-            return target.Label;
+            return new TargetLabelResolution(target.Label, "assigned");
 
         if (target.CanOcr && Playfield.Ocr.TryGetLabel(target.Bounds, out string label))
-            return label;
+            return new TargetLabelResolution(label, "ocr-exact");
+
+        // A physical letter/glyph target must not borrow the label of an entire
+        // nearby word. Character-aware OCR needs an explicit character mapping;
+        // until then, unread is more truthful than mixing the two granularities.
+        if (target.Kind == "letter")
+            return new TargetLabelResolution(null, "unread");
 
         if (Playfield is null)
-            return null;
+            return new TargetLabelResolution(null, "unread");
 
         Rect2 probe = target.Bounds.Grow(4f);
         foreach (Rect2 word in Playfield.GetTextObjectRegions(TextObjectGranularity.Word))
@@ -623,13 +839,13 @@ public partial class BrickbatOverlay : Control
                 continue;
 
             if (Playfield.Ocr.TryGetLabel(word, out label))
-                return label;
+                return new TargetLabelResolution(label, "ocr-nearby");
 
             if (Playfield.TryCreateOcrSample(word, out Image? sample) && sample is not null)
                 Playfield.Ocr.QueueRegion(word, sample);
         }
 
-        return null;
+        return new TargetLabelResolution(null, "unread");
     }
 
     private void RememberDestroyedWord(string? label)
@@ -638,7 +854,7 @@ public partial class BrickbatOverlay : Control
             return;
 
         _recentDestroyedWords.Insert(0, label);
-        while (_recentDestroyedWords.Count > 5)
+        while (_recentDestroyedWords.Count > 10)
             _recentDestroyedWords.RemoveAt(_recentDestroyedWords.Count - 1);
     }
 
@@ -663,7 +879,7 @@ public partial class BrickbatOverlay : Control
 
             BrickbatTarget target = _bricks[i];
             RememberDestroyedWord(TryGetTargetLabel(target));
-            RemoveTargetFromPlayfield(target);
+            RemoveTargetFromPlayfield(target, "laser");
             _bricks.RemoveAt(i);
             destroyed++;
         }
@@ -780,7 +996,8 @@ public partial class BrickbatOverlay : Control
         return new Rect2(bounds.End.X - 164f, bounds.Position.Y + 18f, 150f, 86f);
     }
 
-    private static Vector2 HudSize => new(190, 164);
+    private static Vector2 HudSize => new(224, 218);
 
-    private readonly record struct BrickbatTarget(Rect2 Bounds, bool CanOcr, ActorView? Actor, string? Label);
+    private readonly record struct BrickbatTarget(Rect2 Bounds, bool CanOcr, ActorView? Actor, string? Label, string Kind, string? RegionId);
+    private readonly record struct TargetLabelResolution(string? Label, string Source);
 }

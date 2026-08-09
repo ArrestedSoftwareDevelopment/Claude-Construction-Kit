@@ -16,6 +16,50 @@ public readonly record struct CloneMutationResult(Rect2I DirtyBounds, int Region
 /// </summary>
 public static class WorkingCloneMutationService
 {
+    public static CloneMutationResult Erase(CapturedPageFrame frame, AnalysisRegion targetRegion)
+    {
+        Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
+        AnalysisRegion[] glyphs;
+        if (targetRegion.Kind == AnalysisRegionKind.Glyph)
+        {
+            glyphs = frame.RegionState.IsActive(targetRegion.Id) ? [targetRegion] : [];
+        }
+        else if (targetRegion.MemberIds.Length > 0)
+        {
+            glyphs = targetRegion.MemberIds
+                .Select(memberId => frame.Analysis.TryGetRegion(memberId, out AnalysisRegion member) ? member : null)
+                .Where(member => member is not null
+                    && member.Kind == AnalysisRegionKind.Glyph
+                    && frame.RegionState.IsActive(member.Id))
+                .Cast<AnalysisRegion>()
+                .ToArray();
+        }
+        else
+        {
+            glyphs = [];
+        }
+
+        int pixelsChanged = 0;
+        Rect2I dirty = new();
+        foreach (AnalysisRegion glyph in glyphs)
+        {
+            Rect2I glyphDirty = glyph.Bounds.Grow(1).Intersection(imageBounds);
+            pixelsChanged += RestoreAnalyzedInk(frame, glyphDirty);
+            frame.RegionState.Deactivate(glyph.Id);
+            dirty = Union(dirty, glyphDirty);
+        }
+
+        if (glyphs.Length == 0 && frame.RegionState.IsActive(targetRegion.Id))
+        {
+            Rect2I fallback = targetRegion.Bounds.Grow(1).Intersection(imageBounds);
+            pixelsChanged += RestoreAnalyzedInk(frame, fallback);
+            dirty = fallback;
+        }
+
+        frame.RegionState.Deactivate(targetRegion.Id);
+        return new CloneMutationResult(dirty, glyphs.Length, pixelsChanged);
+    }
+
     public static CloneMutationResult Erase(CapturedPageFrame frame, Rect2I requestedBounds)
     {
         Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
@@ -31,7 +75,7 @@ public static class WorkingCloneMutationService
 
         foreach (AnalysisRegion glyph in glyphs)
         {
-            Rect2I glyphDirty = glyph.Bounds.Grow(2).Intersection(imageBounds);
+            Rect2I glyphDirty = glyph.Bounds.Grow(1).Intersection(imageBounds);
             pixelsChanged += RestoreAnalyzedInk(frame, glyphDirty);
             frame.RegionState.Deactivate(glyph.Id);
             dirty = Union(dirty, glyphDirty);
@@ -52,15 +96,15 @@ public static class WorkingCloneMutationService
     private static int RestoreAnalyzedInk(CapturedPageFrame frame, Rect2I bounds)
     {
         int changed = 0;
+        Color background = EstimateLocalBackground(frame, bounds);
         for (int y = bounds.Position.Y; y < bounds.End.Y; y++)
         {
             for (int x = bounds.Position.X; x < bounds.End.X; x++)
             {
-                if (frame.Analysis.InkAt(x, y) < 42)
+                if (frame.Analysis.InkAt(x, y) < 24)
                     continue;
 
                 Color current = frame.Image.GetPixel(x, y);
-                Color background = frame.Analysis.Background.At(x, y);
                 if (ColorDistance(current, background) < 0.018f)
                     continue;
                 frame.Image.SetPixel(x, y, background);
@@ -68,6 +112,40 @@ public static class WorkingCloneMutationService
             }
         }
         return changed;
+    }
+
+    private static Color EstimateLocalBackground(CapturedPageFrame frame, Rect2I innerBounds)
+    {
+        Rect2I imageBounds = new(Vector2I.Zero, frame.PixelSize);
+        Rect2I ring = innerBounds.Grow(7).Intersection(imageBounds);
+        Rect2I excluded = innerBounds.Grow(1).Intersection(imageBounds);
+        Dictionary<int, ColorAccumulator> buckets = [];
+        for (int y = ring.Position.Y; y < ring.End.Y; y++)
+        {
+            for (int x = ring.Position.X; x < ring.End.X; x++)
+            {
+                if (excluded.HasPoint(new Vector2I(x, y)) || frame.Analysis.InkAt(x, y) >= 32)
+                    continue;
+                Color sample = frame.OriginalImage.GetPixel(x, y);
+                int key = Quantize(sample);
+                buckets.TryGetValue(key, out ColorAccumulator accumulator);
+                accumulator.Add(sample);
+                buckets[key] = accumulator;
+            }
+        }
+
+        if (buckets.Count == 0)
+            return frame.Analysis.Background.At(innerBounds.GetCenter().X, innerBounds.GetCenter().Y);
+        ColorAccumulator best = buckets.Values.OrderByDescending(bucket => bucket.Count).First();
+        return best.Average();
+    }
+
+    private static int Quantize(Color color)
+    {
+        int r = Math.Clamp(Mathf.RoundToInt(color.R * 31f), 0, 31);
+        int g = Math.Clamp(Mathf.RoundToInt(color.G * 31f), 0, 31);
+        int b = Math.Clamp(Mathf.RoundToInt(color.B * 31f), 0, 31);
+        return (r << 10) | (g << 5) | b;
     }
 
     private static bool MeaningfullyIntersects(Rect2I region, Rect2I target)
@@ -95,4 +173,12 @@ public static class WorkingCloneMutationService
 
     private static float ColorDistance(Color a, Color b)
         => (Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B)) / 3f;
+
+    private struct ColorAccumulator
+    {
+        private float _r, _g, _b, _a;
+        public int Count { get; private set; }
+        public void Add(Color color) { _r += color.R; _g += color.G; _b += color.B; _a += color.A; Count++; }
+        public readonly Color Average() => Count == 0 ? Colors.White : new Color(_r / Count, _g / Count, _b / Count, _a / Count);
+    }
 }

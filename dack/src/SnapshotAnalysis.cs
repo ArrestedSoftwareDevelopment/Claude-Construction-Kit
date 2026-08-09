@@ -85,6 +85,7 @@ public sealed class BackgroundField
 public sealed class AnalysisRevision
 {
     private readonly Dictionary<AnalysisRegionKind, AnalysisRegion[]> _byKind;
+    private readonly Dictionary<string, AnalysisRegion> _byId;
     private readonly Dictionary<long, List<AnalysisRegion>> _spatial = [];
     private const int SpatialCellSize = 96;
 
@@ -102,10 +103,19 @@ public sealed class AnalysisRevision
         AlgorithmVersion = algorithmVersion;
         Background = background;
         InkConfidence = inkConfidence;
-        Regions = regions.ToArray();
+        Regions = regions
+            .GroupBy(region => region.Id, StringComparer.Ordinal)
+            .Select(group =>
+            {
+                AnalysisRegion first = group.First();
+                string[] members = group.SelectMany(region => region.MemberIds).Distinct(StringComparer.Ordinal).ToArray();
+                return first with { MemberIds = members };
+            })
+            .ToArray();
         AppliedGuideIds = appliedGuideIds.ToArray();
         _byKind = Regions.GroupBy(region => region.Kind)
             .ToDictionary(group => group.Key, group => group.ToArray());
+        _byId = Regions.ToDictionary(region => region.Id, region => region);
         BuildSpatialIndex();
     }
 
@@ -119,6 +129,9 @@ public sealed class AnalysisRevision
 
     public IReadOnlyList<AnalysisRegion> OfKind(AnalysisRegionKind kind)
         => _byKind.TryGetValue(kind, out AnalysisRegion[]? regions) ? regions : Array.Empty<AnalysisRegion>();
+
+    public bool TryGetRegion(string regionId, out AnalysisRegion region)
+        => _byId.TryGetValue(regionId, out region!);
 
     public IEnumerable<AnalysisRegion> Query(Rect2I bounds, AnalysisRegionKind? kind = null)
     {

@@ -31,6 +31,9 @@ public static class SnapshotFixtureAudit
         }
 
         string[] imagePaths = Directory.GetFiles(directory, "*.png", SearchOption.TopDirectoryOnly)
+            .Concat(new[] { ProjectSettings.GlobalizePath("res://../Screenshot 2026-07-26 174658.png") })
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         GD.Print($"SNAPSHOT FIXTURE AUDIT: {imagePaths.Length} PNG fixtures from {directory}");
@@ -65,6 +68,8 @@ public static class SnapshotFixtureAudit
 
         SnapshotBaseline baseline = SnapshotBaseline.Admit(image, Path.GetFileName(imagePath));
         AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, image, IntakeRecipe.Empty(baseline.Id));
+        if (Path.GetFileName(imagePath).Equals("Screenshot 2026-07-26 174658.png", StringComparison.OrdinalIgnoreCase))
+            WriteDiagnosticOverlay(image, analysis);
         timer.Stop();
 
         int inkPixels = analysis.InkConfidence.Count(value => value >= 58);
@@ -124,6 +129,43 @@ public static class SnapshotFixtureAudit
 
     private static Rect2[] Bounds(AnalysisRevision analysis, AnalysisRegionKind kind)
         => analysis.OfKind(kind).Select(region => new Rect2(region.Bounds.Position, region.Bounds.Size)).ToArray();
+
+    private static void WriteDiagnosticOverlay(Image source, AnalysisRevision analysis)
+    {
+        Image overlay = Image.CreateFromData(source.GetWidth(), source.GetHeight(), false, source.GetFormat(), source.GetData());
+        overlay.Convert(Image.Format.Rgba8);
+        foreach (AnalysisRegion line in analysis.OfKind(AnalysisRegionKind.Line))
+            Stroke(overlay, line.Bounds, new Color("#00E5FF"));
+        foreach (AnalysisRegion word in analysis.OfKind(AnalysisRegionKind.Word))
+            Stroke(overlay, word.Bounds, new Color("#46E06F"));
+        foreach (AnalysisRegion glyph in analysis.OfKind(AnalysisRegionKind.Glyph))
+            Stroke(overlay, glyph.Bounds, new Color("#FF2BD6"));
+        foreach (AnalysisRegion uiObject in analysis.OfKind(AnalysisRegionKind.UiObject))
+            Stroke(overlay, uiObject.Bounds, new Color("#FFD23F"));
+        string output = ProjectSettings.GlobalizePath("res://.godot/snapshot-default-regions.png");
+        overlay.SavePng(output);
+    }
+
+    private static void Stroke(Image image, Rect2I bounds, Color color)
+    {
+        Rect2I clipped = bounds.Intersection(new Rect2I(0, 0, image.GetWidth(), image.GetHeight()));
+        if (clipped.Size.X <= 0 || clipped.Size.Y <= 0)
+            return;
+        int left = clipped.Position.X;
+        int top = clipped.Position.Y;
+        int right = clipped.End.X - 1;
+        int bottom = clipped.End.Y - 1;
+        for (int x = left; x <= right; x++)
+        {
+            image.SetPixel(x, top, color);
+            image.SetPixel(x, bottom, color);
+        }
+        for (int y = top; y <= bottom; y++)
+        {
+            image.SetPixel(left, y, color);
+            image.SetPixel(right, y, color);
+        }
+    }
 
     private sealed record SnapshotFixtureResult(
         string Name,

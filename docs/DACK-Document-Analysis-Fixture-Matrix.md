@@ -23,6 +23,8 @@ These files are local development fixtures. They are not automatically public-bu
 | `Office Game.png` | Sparse Word page with widely separated phrases inside full Word chrome | Light paragraph geometry, large whitespace, page-versus-app separation, phrase-level OCR priority | Seven sparse text rows remain discoverable without promoting the ribbon or page boundary into one text band; empty page regions remain available for placement |
 | `Screenshot 2026-08-08 104411.png` | Dark web application with white and gray type, icons, pills, thumbnails, cards, and gradients | Dark-background estimation, light/gray text, icon and pillbox discovery, nested media cards | Light and muted gray labels remain text candidates; thumbnails/cards/pills are object candidates; the black lower field remains background rather than erased content |
 | `Screenshot 2026-08-08 104547.png` | Alternate state of the same dark web application | Cross-state geometry comparison, changed media, stable controls, dark-mode regression | Stable controls retain matchable geometry while changed headings, art, tags, and list items become a refresh diff rather than corrupting the prior Snapshot |
+| `ANALYSIS SCREENSHOT 1.png` | Early Brickbat destruction state over the active RAD screenshot | Collision/erasure agreement, leftover-component inspection, OCR ticker sanity, paddle-apron verification | Destroyed targets reveal the correct regional background without leaving antialias fragments; surviving text remains whole and collidable; OCR labels correspond to one accepted word |
+| `ANALYSIS SCREENSHOT 2.png` | Late Brickbat destruction state from the same run | Cascading-hit diagnosis, duplicate target layers, fragment-sized glyph regression, cleared-board approach | No accepted hit clears unrelated neighboring targets; text does not become skeletonized into row fragments; completion is based on required stable target IDs rather than residual pixels |
 | `Dragon1.txt` | Large fixed-width ASCII/ANSI-style dragon art | Text-grid parsing, glyph occupancy, monospaced cell size, opaque underlay rendering | Preserve rows/columns and whitespace; allow glyphs to become walls, terrain, or decorative underlay without OCR |
 | `DragonBallzLogo.txt` | Compact fixed-width ASCII logo | Small text-grid parsing, connected glyph groups, title/logo classification | Treat as a glyph block/logo object with cell bounds; do not confuse it with a paragraph or a sequence of gameplay letters |
 | `KingDiamongANSIFile.ANS` | Classic ANSI art: ESC/CSI color and cursor controls, extended IBM-PC glyph bytes, CRLF rows, and a `SAUCE00` metadata record | ANSI parser, CP437/extended-glyph decoding, 132-column layout, color-state tracking, cursor movement, SAUCE metadata, opaque underlay rendering | Preserve control-driven colors and cell positions; expose the art as a fixed terminal canvas/backglass layer while retaining optional per-cell inspection; never treat escape sequences as gameplay text |
@@ -113,7 +115,7 @@ Golden records should be versioned by analysis algorithm. A detector improvement
 
 ### Executable RAD audit
 
-The Godot RAD now includes a read-only developer audit using the production `SnapshotAnalyzer`. Run the project with the user argument `--audit-snapshot-fixtures`; it inventories every PNG in this directory and reports native dimensions, glyph/word/line/anchor counts, foreground coverage, wall time, and coarse anomaly flags. The switch is dormant during ordinary startup and never packages the raw fixture vault.
+The Godot RAD now includes a read-only developer audit using the production `SnapshotAnalyzer`. Run the project with the user argument `--audit-snapshot-fixtures`; it inventories every PNG in this directory plus the active root RAD screenshot and reports native dimensions, glyph/word/line/anchor counts, foreground coverage, wall time, and coarse anomaly flags. The switch is dormant during ordinary startup and never packages the raw fixture vault.
 
 The first `snapshot-regions-1` run on 2026-08-09 exposed and then prevented a severe grouping regression: spreadsheet grids, window borders, and panels had joined otherwise unrelated rows into page-height foreground bands, leaving all eight fixtures with zero text regions. Text grouping now begins from bounded connected components, so long grids/rules remain structural evidence without swallowing nearby type.
 
@@ -121,16 +123,33 @@ Current smoke baseline after that correction:
 
 | Fixture | Glyph runs | Word runs | Lines | Paragraphs | Major visuals | Object/bonus candidates | Analysis time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Codex.png` | 46 | 55 | 14 | 6 | 3 | 89 | 1.21 s |
-| `Desktop.png` | 0 | 1 | 1 | 1 | 10 | 18 | 1.16 s |
-| `Gantt Chart.png` | 160 | 167 | 35 | 6 | 14 | 27 | 1.16 s |
-| `Office Game.png` | 30 | 34 | 7 | 4 | 7 | 31 | 1.13 s |
-| `Raw Spreadsheet.png` | 33 | 28 | 7 | 4 | 8 | 38 | 1.14 s |
-| `Screenshot 2026-08-08 104411.png` | 40 | 42 | 9 | 5 | 16 | 27 | 0.98 s |
-| `Screenshot 2026-08-08 104547.png` | 39 | 40 | 11 | 4 | 20 | 91 | 1.00 s |
-| `Spreadsheet Data.png` | 60 | 80 | 15 | 3 | 1 | 32 | 0.49 s |
+| `Codex.png` | 2,345 | 203 | 103 | 84 | 3 | 89 | 1.39 s |
+| `Desktop.png` | 12 | 7 | 7 | 3 | 10 | 18 | 1.21 s |
+| `Gantt Chart.png` | 2,935 | 1,129 | 117 | 91 | 14 | 27 | 1.31 s |
+| `Office Game.png` | 457 | 96 | 35 | 32 | 7 | 31 | 1.18 s |
+| `Raw Spreadsheet.png` | 1,881 | 1,732 | 562 | 558 | 8 | 38 | 1.25 s |
+| active RAD screenshot | 2,473 | 176 | 107 | 90 | 0 | 5 | 1.33 s |
+| `Screenshot 2026-08-08 104411.png` | 643 | 94 | 49 | 38 | 16 | 27 | 1.06 s |
+| `Screenshot 2026-08-08 104547.png` | 531 | 78 | 41 | 33 | 20 | 91 | 1.06 s |
+| `Spreadsheet Data.png` | 514 | 190 | 57 | 45 | 1 | 32 | 0.51 s |
 
-These counts are smoke observations, not accuracy targets. In particular, `Desktop.png` is expected to favor icon/object geometry instead of manufacturing paragraph terrain, and the dark-web fixtures still need reviewed crop masks before their gray-label recall can be called acceptable. The suite-wide cold run was 8.33 seconds on the development machine; per-fixture timing must move to background jobs/caching before live intake ships.
+These counts are smoke observations, not accuracy targets. The large glyph-run increase is the deliberate physical-coverage fallback added after the active playfield regressed to only 25 playable lines and 132 ball targets: oversized touching/antialiased runs are partitioned at low-ink column valleys and glyph scale so visible foreground does not become nonphysical merely because segmentation is uncertain. The active screenshot now supplies 107 line/platform regions, 2,473 inclusive letter targets, and 176 stronger-confidence word targets. Structural UI components such as scrollbar thumbs are emitted separately as destructible `UiObject` regions instead of being mislabeled as words. `Raw Spreadsheet.png` is the known inverse error and is flagged as grid pollution; creator-confirmed grid/structural-line classification must prevent empty cells from becoming thousands of letter targets. `Desktop.png` is expected to favor icon/object geometry instead of manufacturing paragraph terrain, and the dark-web fixtures still need reviewed crop masks before their gray-label recall can be called acceptable. Per-fixture analysis must move to background jobs/caching before live intake ships.
+
+### Brickbat destruction transcript finding (2026-08-09)
+
+`ANALYSIS SCREENSHOT 1.png`, `ANALYSIS SCREENSHOT 2.png`, and `snapshots/brickbat-destruction-latest.txt` expose a segmentation/target-composition failure that region counts alone concealed. The letter-mode transcript contains many 3–7-pixel-wide, 3–5-pixel-high targets aligned along single antialiased text rows instead of whole glyph components. It also records large `object` bounds overlapping the same component-letter targets. One collision can therefore remove an object region and dozens of nested fragments within milliseconds, producing the skeletonized text visible in the late screenshot while still leaving hundreds of nominal targets.
+
+Required correction and regression checks:
+
+- construct one accepted gameplay target layer per target recipe; a structural/UI object must not simultaneously expose all nested glyph fragments unless the creator explicitly requests hierarchical destruction;
+- form glyph targets from connected antialiased components and character-scale grouping, not individual horizontal ink runs;
+- resolve parent/child target ownership before collision so one physical hit has one primary target identity;
+- make collision and erasure consume that target's same resolved mask, then mark the target inactive atomically;
+- validate the paddle apron in display/playfield coordinates before admitting lower-page targets;
+- retain `[UNREAD]` transcript entries, since missing OCR labels are valid geometry diagnostics rather than reasons to discard targets;
+- consider the board cleared when the configured required target set is inactive, regardless of decorative fragments or excluded regions.
+
+`snapshot-regions-2` implements the first identity correction from this evidence. Word regions now retain the stable IDs of their member glyph regions; duplicate observations with the same stable ID are coalesced; and Brickbat targets carry that ID through collision, active-state checks, OCR bounds, and erasure. A letter hit no longer borrows a nearby whole-word OCR label. This fixes cross-layer misalignment, but it does not yet make every permissive physical `Glyph` region a true typographic character; character reconstruction remains a separately measured importer task.
 
 ### Measurement policy
 

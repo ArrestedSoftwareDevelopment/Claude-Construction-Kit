@@ -7,6 +7,8 @@ using System.Text.Json;
 
 namespace Dack;
 
+public readonly record struct PlayfieldAnalysisTarget(string RegionId, AnalysisRegionKind Kind, Rect2 Bounds);
+
 public partial class PlayfieldSurface : Control
 {
     private Texture2D? _brick;
@@ -263,6 +265,29 @@ public partial class PlayfieldSurface : Control
         return candidates;
     }
 
+    public Rect2[] GetDestructibleObjectRegions()
+    {
+        if (_capturedPage is null)
+            return [];
+        List<Rect2> regions = [];
+        regions.AddRange(GetCapturedAnalysisRects(_capturedPage, AnalysisRegionKind.BonusAnchor, activeOnly: true));
+        regions.AddRange(GetCapturedAnalysisRects(_capturedPage, AnalysisRegionKind.UiObject, activeOnly: true));
+        regions.AddRange(GetCapturedAnalysisRects(_capturedPage, AnalysisRegionKind.VisualElement, activeOnly: true));
+        return regions.ToArray();
+    }
+
+    public PlayfieldAnalysisTarget[] GetDestructibleObjectTargets()
+    {
+        if (_capturedPage is null)
+            return [];
+
+        List<PlayfieldAnalysisTarget> targets = [];
+        targets.AddRange(GetCapturedAnalysisTargets(_capturedPage, AnalysisRegionKind.BonusAnchor, activeOnly: true));
+        targets.AddRange(GetCapturedAnalysisTargets(_capturedPage, AnalysisRegionKind.UiObject, activeOnly: true));
+        targets.AddRange(GetCapturedAnalysisTargets(_capturedPage, AnalysisRegionKind.VisualElement, activeOnly: true));
+        return targets.ToArray();
+    }
+
     public string AssessmentSummary => _assessment?.Summary() ?? "No Snapshot Analysis is available for review.";
 
     public bool SelectNextAssessmentCandidate()
@@ -356,6 +381,35 @@ public partial class PlayfieldSurface : Control
         return GetPlatforms();
     }
 
+    public PlayfieldAnalysisTarget[] GetTextObjectTargets(TextObjectGranularity granularity)
+    {
+        if (_capturedPage is null)
+            return [];
+
+        AnalysisRegionKind kind = granularity switch
+        {
+            TextObjectGranularity.BonusAnchor => AnalysisRegionKind.BonusAnchor,
+            TextObjectGranularity.Word => AnalysisRegionKind.Word,
+            TextObjectGranularity.Line => AnalysisRegionKind.Line,
+            _ => AnalysisRegionKind.Glyph
+        };
+        return GetCapturedAnalysisTargets(_capturedPage, kind, activeOnly: true);
+    }
+
+    public bool IsAnalysisRegionActive(string regionId)
+    {
+        if (_capturedPage is null || !_capturedPage.Analysis.TryGetRegion(regionId, out AnalysisRegion region))
+            return false;
+
+        if (!_capturedPage.RegionState.IsActive(region.Id))
+            return false;
+        if (region.Kind == AnalysisRegionKind.Glyph)
+            return true;
+        if (region.MemberIds.Length > 0)
+            return region.MemberIds.Any(_capturedPage.RegionState.IsActive);
+        return HasCurrentInkInRegion(_capturedPage, new Rect2(region.Bounds.Position, region.Bounds.Size).Grow(1f));
+    }
+
     public bool IsTextRegionStillActive(Rect2 displayRegion)
     {
         if (_capturedPage is null)
@@ -427,6 +481,21 @@ public partial class PlayfieldSurface : Control
         if (_capturedPage.Texture is ImageTexture imageTexture)
             imageTexture.Update(_capturedPage.Image);
 
+        QueueRedraw();
+    }
+
+    public void EraseAnalysisRegion(string regionId, Rect2 fallbackDisplayRegion)
+    {
+        if (_capturedPage is null)
+            return;
+
+        if (_capturedPage.Analysis.TryGetRegion(regionId, out AnalysisRegion region))
+            WorkingCloneMutationService.Erase(_capturedPage, region);
+        else
+            WorkingCloneMutationService.Erase(_capturedPage, ClampToImage(_capturedPage.Image, DisplayToSourceRect(_capturedPage, fallbackDisplayRegion)));
+
+        if (_capturedPage.Texture is ImageTexture imageTexture)
+            imageTexture.Update(_capturedPage.Image);
         QueueRedraw();
     }
 
@@ -1652,21 +1721,29 @@ public partial class PlayfieldSurface : Control
 
     private Rect2[] GetCapturedAnalysisRects(CapturedPageFrame frame, AnalysisRegionKind kind, bool activeOnly)
     {
+        return GetCapturedAnalysisTargets(frame, kind, activeOnly)
+            .Select(target => target.Bounds)
+            .ToArray();
+    }
+
+    private PlayfieldAnalysisTarget[] GetCapturedAnalysisTargets(CapturedPageFrame frame, AnalysisRegionKind kind, bool activeOnly)
+    {
         Rect2 imageRect = GetCapturedPageDrawRect(frame);
         float scale = imageRect.Size.X / Math.Max(1f, frame.PixelSize.X);
-        List<Rect2> mapped = [];
+        List<PlayfieldAnalysisTarget> mapped = [];
         foreach (AnalysisRegion region in frame.Analysis.OfKind(kind))
         {
-            bool active = region.Kind == AnalysisRegionKind.Glyph
-                ? frame.RegionState.IsActive(region.Id)
-                : region.MemberIds.Length == 0
-                    ? HasCurrentInkInRegion(frame, new Rect2(region.Bounds.Position, region.Bounds.Size).Grow(1f))
-                    : region.MemberIds.Any(frame.RegionState.IsActive);
+            bool active = frame.RegionState.IsActive(region.Id)
+                && (region.Kind == AnalysisRegionKind.Glyph
+                    || region.MemberIds.Length == 0
+                        ? HasCurrentInkInRegion(frame, new Rect2(region.Bounds.Position, region.Bounds.Size).Grow(1f))
+                        : region.MemberIds.Any(frame.RegionState.IsActive));
             if (activeOnly && !active)
                 continue;
-            mapped.Add(new Rect2(
+            Rect2 bounds = new(
                 imageRect.Position + new Vector2(region.Bounds.Position.X, region.Bounds.Position.Y) * scale,
-                new Vector2(region.Bounds.Size.X, region.Bounds.Size.Y) * scale));
+                new Vector2(region.Bounds.Size.X, region.Bounds.Size.Y) * scale);
+            mapped.Add(new PlayfieldAnalysisTarget(region.Id, region.Kind, bounds));
         }
         return mapped.ToArray();
     }

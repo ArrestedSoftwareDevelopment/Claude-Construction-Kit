@@ -1,7 +1,7 @@
 # DACK Brickbat Builder
 
 **Status:** Proven play loop; builder/productization in progress  
-**Last updated:** July 2026 RAD plateau  
+**Last updated:** August 2026 importer/Brickbat diagnostics pass
 **Authority:** Canonical Brickbat rules and builder vocabulary; engineering sequence remains in [`DACK-Optimization-and-Refactoring-Plan.md`](DACK-Optimization-and-Refactoring-Plan.md)
 
 ## Identity
@@ -41,6 +41,29 @@ The standard game owns **three total served balls**.
    - The board remains visibly deformed until the creator/player explicitly chooses **New Game**, **Restore Snapshot**, or another configured reset action.
 
 Switching to another playset does not implicitly restore the page. Platformer, Pinball, Snake/Maze, or another toolkit may inherit Brickbat’s holes. Reset/persistence policy is an explicit level setting.
+
+## Cleared-Playfield State
+
+`BoardCleared` is a first-class Brickbat state, distinct from `FinalLoss`, a temporarily empty target query, and the global decision to restore the Snapshot. A board is cleared when all targets required by the active completion recipe are inactive; optional decoration, persistent actors, bonus targets, and excluded paddle-apron content do not prevent completion.
+
+The default 1.0 behavior is **Complete and Hold**:
+
+1. stop ball simulation cleanly after the final resolved hit;
+2. preserve the score, word ticker, OCR labels, effects, and deformed working clone;
+3. present a clear completion banner/count-up without restoring or changing the source;
+4. wait for an explicit New Game, Restore Snapshot, playset switch, or level transition.
+
+The builder should later expose a small `On Board Cleared` behavior card with these reusable policies:
+
+- **Complete and Hold:** end on the cleared clone; the safe default;
+- **Bonus Run:** keep the balls active for a timed score/effect celebration with no phantom collisions;
+- **Next Wave / Refill:** instantiate the next authored target bank without restoring unrelated mutations;
+- **Reveal Boss:** activate a hidden actor or encounter assembled from the same Cards system;
+- **Advance Page/Room:** move to the next admitted Snapshot or stitched-page tile;
+- **Switch Playset:** hand the cleared/deformed clone to Platformer, Pinball, Snake/Maze, or another configured family;
+- **Free Play:** leave an empty board running until the player exits, primarily for effects, toys, or creator testing.
+
+Completion policy, required target groups, transition delay, effects/sound, score bonus, and clone persistence are saved level data. No cleared-screen behavior may silently reset the board or modify the creator's original source.
 
 ## Target Model
 
@@ -172,7 +195,7 @@ Power-ups are cards with:
 
 ## Word Ticker and Found Poems
 
-When a destroyed target has a label, push it into the HUD ticker. The default display keeps the most recent `3–5` words and scrolls older words out, creating short accidental phrases/haiku. Unknown targets use restrained fallbacks rather than flooding the ticker with `TEXT`.
+When a destroyed target has a label, push it into the HUD ticker. The current **Found Poem** presentation keeps a rolling `7–10` recognized-word window in destruction order and balances it across three short lines (`2/3/2`, `3/2/3`, `3/3/3`, or `3/4/3`). It deliberately does not claim syllable-perfect haiku; it produces compact accidental office poetry while character/word meaning remains optional. Unknown targets use restrained fallbacks rather than flooding the poem with `TEXT`.
 
 The HUD:
 
