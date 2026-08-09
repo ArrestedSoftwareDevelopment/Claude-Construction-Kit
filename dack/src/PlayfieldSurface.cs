@@ -141,6 +141,45 @@ public partial class PlayfieldSurface : Control
             QueueRedraw();
     }
 
+    public override void _Input(InputEvent inputEvent)
+    {
+        if (!EditorMode || _placedWorldObjects.Count == 0)
+            return;
+
+        InputEvent localEvent = MakeInputLocal(inputEvent);
+        if (localEvent is InputEventMouseButton mouseButton
+            && mouseButton.ButtonIndex == MouseButton.Left)
+        {
+            if (mouseButton.Pressed)
+            {
+                if (!new Rect2(Vector2.Zero, Size).HasPoint(mouseButton.Position)
+                    || !TryBeginWorldObjectDrag(mouseButton.Position))
+                    return;
+
+                GetViewport().SetInputAsHandled();
+            }
+            else if (_draggedHandle != -1)
+            {
+                _draggedHandle = -1;
+                ManipulationEnded?.Invoke();
+                GetViewport().SetInputAsHandled();
+            }
+
+            return;
+        }
+
+        if (localEvent is InputEventMouseMotion motion
+            && _selectedWorldObjectIndex >= 0
+            && _draggedHandle != -1)
+        {
+            if (_draggedHandle == 2)
+                DragSelectedBody(motion.Position);
+            else
+                DragSelectedHandle(motion.Position);
+            GetViewport().SetInputAsHandled();
+        }
+    }
+
     public override void _GuiInput(InputEvent inputEvent)
     {
         if (!EditorMode)

@@ -72,18 +72,15 @@ public sealed class PsychedelicEffects
             return;
         }
 
-        float scale = _random.RandfRange(1.35f, 2.75f) * Mathf.Clamp(intensity, 0.65f, 2.4f);
-        NeonText(cleanWord, position + new Vector2(_random.RandfRange(-8f, 8f), _random.RandfRange(-18f, 6f)), color, scale, _random.RandfRange(0.95f, 1.65f));
         ImpactBurst(position, color, Mathf.Clamp(intensity, 0.75f, 2.35f));
-        if (_random.Randf() < 0.75f)
-            ExplodeWord(cleanWord, position, color, Mathf.Clamp(intensity * 0.82f, 0.75f, 1.95f));
+        BreakWord(cleanWord, position, color, Mathf.Clamp(intensity * 0.82f, 0.75f, 1.95f));
     }
 
     public void TextHit(Vector2 position, int points, bool wordTarget, string? targetText = null)
     {
         Color color = RandomArcadeColor();
         NeonText($"+{points}", position, color, (wordTarget ? 1.45f : 1.1f) * _random.RandfRange(0.85f, 1.85f), 1.35f);
-        if (!string.IsNullOrWhiteSpace(targetText))
+        if (!wordTarget && !string.IsNullOrWhiteSpace(targetText))
             NeonText(targetText, position + new Vector2(0, -20f), color, wordTarget ? 1.35f : 0.95f, 1.05f);
 
         ImpactBurst(position, color, wordTarget ? 1.6f : 1.15f);
@@ -196,26 +193,30 @@ public sealed class PsychedelicEffects
 
     public void BreakWord(string word, Vector2 position, Color color, float intensity)
     {
-        int pattern = _random.RandiRange(0, 4);
-        if (pattern == 0)
-        {
-            ExplodeWord(word, position, color, intensity);
-            return;
-        }
-
-        if (pattern == 1)
+        // A destroyed word gets one visual identity per hit. It either remains
+        // intact and spins away, or becomes letters; never draw both paths for
+        // the same source word. The letter branch still chooses among the
+        // reusable explosion patterns.
+        if (_random.Randf() < 0.5f)
         {
             SpinAwayWord(word, position, color, intensity);
             return;
         }
 
-        if (pattern == 2)
+        int letterPattern = _random.RandiRange(0, 3);
+        if (letterPattern == 0)
+        {
+            ExplodeWord(word, position, color, intensity);
+            return;
+        }
+
+        if (letterPattern == 1)
         {
             SpiralLetters(word, position, color, intensity);
             return;
         }
 
-        if (pattern == 3)
+        if (letterPattern == 2)
         {
             StarburstLetters(word, position, color, intensity);
             return;

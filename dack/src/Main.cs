@@ -2943,6 +2943,8 @@ public partial class Main : Control
         MarkSessionDirty($"Placed {cardId} card");
         SyncEditorModeToScene();
         _inspectorText.Text = $"{cardId} placed as an independent instance. Duplicate or drag the card again to place another.";
+        if (!dropPosition.HasValue)
+            RevealPlayfieldForNewWorldObject();
     }
 
     private Control BuildProjectilesPanel()
@@ -6003,10 +6005,16 @@ public partial class Main : Control
         }
 
         _singleMonitorScreen = Math.Max(0, DisplayServer.WindowGetCurrentScreen());
-        _editorMonitorScreen = _singleMonitorScreen;
-        _playfieldMonitorScreen = Enumerable.Range(0, screenCount)
-            .First(screen => screen != _editorMonitorScreen);
+        // Product contract: desktop 0 is always the source/playfield display.
+        // The editor belongs on the first available nonzero display, regardless
+        // of which monitor happened to contain DACK when the layout was enabled.
+        _playfieldMonitorScreen = 0;
+        _editorMonitorScreen = Enumerable.Range(1, screenCount - 1).First();
 
+        // The Cockpit must be an operating-system window. An embedded Window
+        // cannot occupy another monitor and can silently render outside the
+        // root viewport when given desktop coordinates.
+        GetTree().Root.GuiEmbedSubwindows = false;
         Rect2I editorUsable = DisplayServer.ScreenGetUsableRect(_editorMonitorScreen);
         _cockpitWindow = new Window
         {
@@ -6019,6 +6027,7 @@ public partial class Main : Control
             Transient = false,
             Exclusive = false,
             ForceNative = true,
+            InitialPosition = Window.WindowInitialPosition.Absolute,
             CurrentScreen = _editorMonitorScreen,
             Visible = false
         };
@@ -6031,9 +6040,25 @@ public partial class Main : Control
         _dualMonitorLayout = true;
         DisplayServer.WindowSetCurrentScreen(_playfieldMonitorScreen);
         _cockpit.Visible = true;
-        _cockpitWindow.Visible = !_bossMode && !_desktopParked;
+        _cockpitWindow.CurrentScreen = _editorMonitorScreen;
+        _cockpitWindow.Size = editorUsable.Size;
+        _cockpitWindow.Position = editorUsable.Position;
         FitCockpitToViewport();
         SyncEditorModeToScene();
+        if (!_bossMode && !_desktopParked)
+        {
+            _cockpitWindow.Show();
+            int cockpitWindowId = _cockpitWindow.GetWindowId();
+            DisplayServer.WindowSetCurrentScreen(_editorMonitorScreen, cockpitWindowId);
+            DisplayServer.WindowSetPosition(editorUsable.Position, cockpitWindowId);
+            DisplayServer.WindowSetSize(editorUsable.Size, cockpitWindowId);
+            _cockpitWindow.GrabFocus();
+            GD.Print(
+                $"DACK DUAL | screens={screenCount} | main={DisplayServer.WindowGetCurrentScreen()} "
+                + $"| cockpitId={cockpitWindowId} cockpit={DisplayServer.WindowGetCurrentScreen(cockpitWindowId)} "
+                + $"| embedded={_cockpitWindow.IsEmbedded()} | cockpitRect={DisplayServer.WindowGetPosition(cockpitWindowId)} {DisplayServer.WindowGetSize(cockpitWindowId)}"
+            );
+        }
         _inspectorText.Text = $"Two-monitor layout active.\n\nCockpit: monitor #{_editorMonitorScreen}.\nPlayfield: monitor #{_playfieldMonitorScreen}.\n\nBoth windows share one level, selection, simulation, and working clone.";
     }
 
@@ -6065,11 +6090,35 @@ public partial class Main : Control
 
     private void BeginPlayfieldRevealForDrag()
     {
+        if (_dualMonitorLayout || _cockpitHiddenForDrag || _cockpit is null)
+            return;
+
+        // Button-placement reveals the canvas before a drag can begin because
+        // world objects are drawn by the playfield below the Cockpit. Adopt
+        // that pending handoff on the first mouse-down, then restore normally.
+        if (!_cockpit.Visible)
+        {
+            if (_restoreCockpitAfterDrag)
+                _cockpitHiddenForDrag = true;
+            return;
+        }
+
+        _restoreCockpitAfterDrag = true;
+        _cockpitHiddenForDrag = true;
+        _cockpit.Visible = false;
+        if (_floatingInspector is not null)
+            _floatingInspector.Visible = false;
+        _brickbatOverlay.HudEditable = false;
+        _playfield.QueueRedraw();
+        UpdateCursorMode();
+    }
+
+    private void RevealPlayfieldForNewWorldObject()
+    {
         if (_dualMonitorLayout || _cockpitHiddenForDrag || _cockpit is null || !_cockpit.Visible)
             return;
 
         _restoreCockpitAfterDrag = true;
-        _cockpitHiddenForDrag = true;
         _cockpit.Visible = false;
         if (_floatingInspector is not null)
             _floatingInspector.Visible = false;

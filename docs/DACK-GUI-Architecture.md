@@ -494,6 +494,12 @@ Second rule:
 
 - Vector/toolkit objects use the same concept with shape-specific helpers: line shadows for ramps/conveyors/flippers, ellipse shadows for bumpers/balls, soft rect shadows for panels and icons.
 - Default lighting should cast a modest page shadow back/left (screen-space) with a relative offset, while an optional `behind-facing` mode derives the cast direction from the actor's facing. A Renderer/Theme service should expose shadow parameters: `shadowEnabled`, `shadowOpacity`, `shadowOffset`, `shadowSquash`, `shadowRotation`, `shadowSpace`, `shadowBlurStyle`, and `shadowFollowsTheme`.
+
+### Dual-monitor assignment contract
+
+- Desktop/monitor `0` is always the DACK source and native-resolution playfield display. The first available nonzero monitor owns the Cockpit/editor window.
+- Assignment does not depend on which display happened to contain DACK when two-monitor mode was enabled. This keeps capture coordinates, source ownership, refresh behavior, and user instructions deterministic.
+- With only one monitor, DACK retains the automatic playfield-reveal behavior while dragging and returns to the Cockpit after the edit gesture.
 - Optional spectacle tier: a scene may define one shared `LightSource` with position, radius, height, color, and intensity. The renderer can derive each object's shadow direction, length, skew, and softness from that source. This is deliberately not the default: it is more expensive, must fall back to the cheap paper shadow under load, and should be reserved for showcase scenes such as Pinball or a dramatic boss encounter.
 - Dark mode and Boss Key can reduce or disable shadows if they harm legibility or office-safe presentation.
 
