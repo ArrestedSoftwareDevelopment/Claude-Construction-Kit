@@ -193,8 +193,11 @@ Brickbat calls the shared effects/audio libraries:
 - multiball bloom;
 - laser charge/fire/impact;
 - ball lost, serve, round banner, and game-over count-up.
+- optional comic captions selected from the shared onomatopoeia vocabulary (`POW`, `BANG`, `BOOM`, `KABOOM`, `ZAP`, `PEW PEW`, and related variants).
 
 Each burst may choose a strong solid color, scale, rotation, vector/spline motion, and palette family. Spectacle opacity/quantity adapts to quality and accessibility settings. Balls, paddle, targeting, and required HUD information remain readable above effects.
+
+The shared **Onomatopoeia** toggle is presentation-only. Off means no comic impact words are drawn; it does not disable scoring, sound, target erasure, letter shrapnel, or gameplay. The same policy is available to Platformer, Pinball, Overhead, Snake/Maze, and UI feedback so a creator can establish one coherent tone for a playset.
 
 ## Family Contributions to the Shared Shell
 

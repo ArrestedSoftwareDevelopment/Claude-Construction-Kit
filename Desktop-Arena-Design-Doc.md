@@ -683,7 +683,7 @@ DACK needs a small, stable vocabulary of verbs that toolkits, AI behaviors, even
 | Stealth/information | hide, detect, hear, remember, reveal, distract | visibility, sight cone, hearing radius, memory time, suspicion |
 | Time/spawn | wait, schedule, wave, repeat, randomize, escalate | delay, interval, count, seed, curve, intensity |
 | Office/activity | type, add, delete, select, focus, idle, open, move, resize | threshold, debounce, region anchor, privacy scope, intensity |
-| Presentation | animate, emote, speak, highlight, shake, play sound | duration, layer, volume, accessibility alternative |
+| Presentation | animate, emote, speak, caption, onomatopoeia, highlight, shake, play sound | duration, layer, volume, caption vocabulary, caption policy, accessibility alternative |
 
 Toolkits expose curated subsets. The underlying runtime uses the same verbs everywhere, so "bounce" can describe a Brickbat ball, a pinball bumper rebound, a Combat ricochet, or a thrown RPG object; "dig" can modify a tile dungeon, a spreadsheet grid, creator-painted terrain, or text-bearing regions in a cloned document. Mutation verbs publish source/current geometry deltas so later playsets can inherit, reset, undo, or save the deformed clone deliberately.
 

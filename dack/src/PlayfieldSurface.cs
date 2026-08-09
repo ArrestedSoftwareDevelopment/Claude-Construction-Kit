@@ -35,6 +35,11 @@ public partial class PlayfieldSurface : Control
     public bool EditorMode { get; set; } = true;
     public bool SimulationPaused { get; set; } = true;
     public bool TextCrawlEnabled { get; set; } = true;
+    public bool OnomatopoeiaEnabled
+    {
+        get => _letterEffects.OnomatopoeiaEnabled;
+        set => _letterEffects.OnomatopoeiaEnabled = value;
+    }
     public Rect2 PlayBounds => _capturedPage is not null ? GetCapturedPageDrawRect(_capturedPage) : new Rect2(Vector2.Zero, Size);
     public event Action<string>? WorldObjectSelectionChanged;
     public event Action<WorldObject?>? WorldObjectSelectionObjectChanged;

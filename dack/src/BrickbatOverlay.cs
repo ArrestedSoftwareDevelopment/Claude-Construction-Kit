@@ -36,6 +36,11 @@ public partial class BrickbatOverlay : Control
     public bool SidePaddle { get; set; }
     public TextObjectGranularity BrickGranularity { get; set; } = TextObjectGranularity.Letter;
     public TextCollisionMode TextCollisionMode { get; set; } = TextCollisionMode.Bounce;
+    public bool OnomatopoeiaEnabled
+    {
+        get => _effects.OnomatopoeiaEnabled;
+        set => _effects.OnomatopoeiaEnabled = value;
+    }
     public event Action<string>? SoundRequested;
     public bool HudEditable
     {
@@ -370,8 +375,7 @@ public partial class BrickbatOverlay : Control
 
     private string RandomBrickbatImpactWord()
     {
-        string[] words = ["BANG", "POW", "BOOM", "KAPOW", "WHAM", "ZAP"];
-        return words[_random.RandiRange(0, words.Length - 1)];
+        return OnomatopoeiaVocabulary.Pick("brickbat", _random.RandiRange(0, 1_000_000));
     }
 
     private void TriggerBonus(Vector2 position)

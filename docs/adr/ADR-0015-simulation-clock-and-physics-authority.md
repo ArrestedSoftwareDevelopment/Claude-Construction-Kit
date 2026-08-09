@@ -9,7 +9,7 @@
 
 DACK combines platforming, projectiles, overhead movement, Pinball, text mutation, editor preview, multiple windows, and background analysis. Prototype code has sometimes advanced toolkit behavior from rendered-frame callbacks, while the Pinball note proposed a separate hand-written 120 Hz solver. Either path can make gameplay speed depend on rendering, duplicate simulation when a second view opens, or create two competing collision authorities.
 
-The project already uses Godot 2D physics successfully and prefers to learn its limits before maintaining another physics engine.
+The project already uses Godot 2D physics successfully and prefers to learn its limits before maintaining another physics engine. The Bill Budge artifact under review is a useful historical reminder that an early physics engine can be compact and comprehensible; DACK should borrow that inspectability while keeping collision authority singular and measured.
 
 ## Decision
 
@@ -75,4 +75,3 @@ If 120 Hz wins, the session activates that fixed physics policy while Pinball ru
 5. Dense-text Pinball reports bounded spatial candidates per ball step and passes high-speed tunneling fixtures.
 6. Switching into/out of a higher Pinball rate restores the session policy and does not duplicate contacts or impulses.
 7. No gameplay object is advanced or collision-resolved by both Godot and an overlay-local solver in the same tick.
-

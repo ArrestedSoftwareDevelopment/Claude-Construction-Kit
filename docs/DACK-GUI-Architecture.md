@@ -191,6 +191,7 @@ The implemented `FamilyPageShell` nine-section family pages are a useful RAD sca
 - The two-level picker keeps the selected card's thumbnail, name, source/provenance badge, and a small preview beside the pull-downs; search, recent, and favorites are available inside the second list.
 - A virtualized Level Contents view exposes overlapping, invisible, editor-only, source-bound, and unresolved objects through a searchable keyboard/screen-reader-friendly hierarchy with visibility, `editorLocked`, authority, and multi-select.
 - Reduced Motion, No Flash/Strobe, screen-shake Off, pointer-hide override, scalable editor text, sound captions/visual equivalents, and color-independent state are shared accessibility policies, not toolkit options.
+- Onomatopoeia is a shared presentation toggle in the Effects/Sounds workspace. When enabled, event captions may use a curated vocabulary such as `POW`, `BANG`, `ZAP`, `PEW PEW`, `OUCH`, and `DING`; when disabled, impact visuals, score, sound, and clone mutations continue without comic words.
 
 ### UI Efficiency Rules
 

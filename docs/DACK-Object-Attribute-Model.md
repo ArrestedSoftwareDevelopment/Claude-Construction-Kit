@@ -183,6 +183,7 @@ A composite card owns typed, stable composition slots. A slot's `slotId` is inde
 - rotation
 - z-layer
 - label/caption
+- onomatopoeia caption policy (inherit / on / off)
 - Boss Key safe presentation
 
 Important distinction:

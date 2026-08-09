@@ -14,6 +14,7 @@ The historical construction sets solved a human problem before “no-code” bec
 - [Pinball Construction Set](https://smalltalkzoo.computerhistory.org/users/Dan/uploads/PinballConstructionSet.pdf) makes parts, placement, gravity/physics adjustment, play, and saved tables one toy-like loop.
 - [Adventure Construction Set](https://www.mocagh.org/ea/acsuk-manual.pdf) separates play from named construction workrooms, supports reusable map/creature/thing material, and can auto-construct a useful starting adventure.
 - [SEUCK](https://manualzz.com/doc/html/28942555/shoot--em-up-construction-kit-user-manual) exposes distinct sprite, object, background, sound, player, attack-wave, level, test, and storage utilities with no programming prerequisite.
+- The Bill Budge code artifact is a useful early-physics counterpoint: motion, collision, and response can stay small, inspectable, and author-facing when the vocabulary is deliberately bounded. DACK should preserve that spirit while keeping one measured Godot physics authority rather than accumulating parallel solvers.
 
 Modern creative tools refine the same structure:
 

@@ -29,6 +29,13 @@ public sealed class PsychedelicEffects
         _random.Randomize();
     }
 
+    /// <summary>
+    /// Controls comic-caption words such as POW, ZAP, and PEW PEW. The impact,
+    /// particle, score, and text-mutation effects continue to run when captions
+    /// are disabled so the toggle remains presentation-only.
+    /// </summary>
+    public bool OnomatopoeiaEnabled { get; set; } = true;
+
     public void Clear()
     {
         _effects.Clear();
@@ -59,6 +66,12 @@ public sealed class PsychedelicEffects
             cleanWord = cleanWord[..16];
 
         Color color = RandomArcadeColor();
+        if (!OnomatopoeiaEnabled)
+        {
+            ImpactBurst(position, color, Mathf.Clamp(intensity * 0.78f, 0.6f, 1.8f));
+            return;
+        }
+
         float scale = _random.RandfRange(1.35f, 2.75f) * Mathf.Clamp(intensity, 0.65f, 2.4f);
         NeonText(cleanWord, position + new Vector2(_random.RandfRange(-8f, 8f), _random.RandfRange(-18f, 6f)), color, scale, _random.RandfRange(0.95f, 1.65f));
         ImpactBurst(position, color, Mathf.Clamp(intensity, 0.75f, 2.35f));

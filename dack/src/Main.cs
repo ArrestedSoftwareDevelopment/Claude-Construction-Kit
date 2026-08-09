@@ -53,6 +53,7 @@ public partial class Main : Control
     private PanelContainer _playsetToolbar = null!;
     private HBoxContainer _playsetToolbarRow = null!;
     private Button _playsetToolbarToggle = null!;
+    private Button _onomatopoeiaToggleButton = null!;
     private Control _launchScreen = null!;
     private TextureRect _launchLogo = null!;
     private Label _launchHint = null!;
@@ -182,6 +183,7 @@ public partial class Main : Control
     private bool _enemyTracksPlayer = true;
     private bool _enemyProjectilesEnabled = true;
     private bool _explosionsDamageText = true;
+    private bool _onomatopoeiaEnabled = true;
     private bool _partialDamageEnabled = true;
     private bool _soundEnabled = true;
     private bool _updatingAttributeControls;
@@ -2264,7 +2266,9 @@ public partial class Main : Control
         Button nextVariant = Button("Next Variant");
         Button stop = Button("Stop");
         Button soundToggle = Button(_soundEnabled ? "Sound: On" : "Sound: Off");
-        sounds.AddChild(ButtonRow(audition, nextVariant, stop, soundToggle));
+        _onomatopoeiaToggleButton = Button(_onomatopoeiaEnabled ? "Onomatopoeia: On" : "Onomatopoeia: Off");
+        sounds.AddChild(ButtonRow(audition, nextVariant, stop));
+        sounds.AddChild(ButtonRow(soundToggle, _onomatopoeiaToggleButton));
 
         Label auditionStatus = CockpitNote("Ready. Auditions stop when the Cockpit closes or the Boss Key is used.");
         sounds.AddChild(auditionStatus);
@@ -2418,6 +2422,15 @@ public partial class Main : Control
                     player.Stop();
             }
             auditionStatus.Text = _soundEnabled ? "Sound enabled." : "All sound disabled.";
+        };
+
+        _onomatopoeiaToggleButton.Pressed += () =>
+        {
+            SetOnomatopoeiaEnabled(!_onomatopoeiaEnabled);
+            _onomatopoeiaToggleButton.Text = _onomatopoeiaEnabled ? "Onomatopoeia: On" : "Onomatopoeia: Off";
+            auditionStatus.Text = _onomatopoeiaEnabled
+                ? "Comic captions enabled: POW, BANG, ZAP, PEW PEW, and more."
+                : "Comic captions disabled. Impacts, scoring, sound, and mutations remain active.";
         };
 
         familyPicker.Select(0);
@@ -4779,6 +4792,7 @@ public partial class Main : Control
             enemyShotDamage = _enemyShotDamage,
             playerShotPower = _playerShotPower,
             explosionsDamageText = _explosionsDamageText,
+            onomatopoeiaEnabled = _onomatopoeiaEnabled,
             platformerScore = _platformerScore,
             platformerLives = _platformerLives,
             playerHealth = _playerHealth,
@@ -4840,6 +4854,9 @@ public partial class Main : Control
         _enemyShotDamage = manifest.enemyShotDamage <= 0 ? _enemyShotDamage : manifest.enemyShotDamage;
         _playerShotPower = manifest.playerShotPower <= 0 ? _playerShotPower : manifest.playerShotPower;
         _explosionsDamageText = manifest.explosionsDamageText;
+        SetOnomatopoeiaEnabled(manifest.onomatopoeiaEnabled, markDirty: false);
+        if (_onomatopoeiaToggleButton is not null)
+            _onomatopoeiaToggleButton.Text = _onomatopoeiaEnabled ? "Onomatopoeia: On" : "Onomatopoeia: Off";
         _platformerScore = manifest.platformerScore;
         _platformerLives = manifest.platformerLives <= 0 ? 3 : manifest.platformerLives;
         _playerHealth = manifest.playerHealth <= 0 ? _playerMaxHealth : Mathf.Min(manifest.playerHealth, _playerMaxHealth);
@@ -5721,6 +5738,18 @@ public partial class Main : Control
 
         _playsetToolbarToggle.Text = collapsed ? "+" : "-";
         UpdateCursorMode();
+    }
+
+    private void SetOnomatopoeiaEnabled(bool enabled, bool markDirty = true)
+    {
+        _onomatopoeiaEnabled = enabled;
+        if (_playfield is not null)
+            _playfield.OnomatopoeiaEnabled = enabled;
+        if (_brickbatOverlay is not null)
+            _brickbatOverlay.OnomatopoeiaEnabled = enabled;
+
+        if (markDirty)
+            MarkSessionDirty("Onomatopoeia presentation rule changed");
     }
 
     private void RefreshCockpitStatus()
@@ -6845,16 +6874,8 @@ public partial class Main : Control
 
     private string RandomComicWord(string kind)
     {
-        string[] words = kind switch
-        {
-            "defeat" => ["BOOM", "KABOOM", "KAPOW", "WHAM", "BLAMMO"],
-            "hit" => ["BANG", "POW", "THWACK", "ZAP", "SMACK"],
-            "hurt" => ["OUCH", "OOF", "OW", "YIPE", "BONK"],
-            _ => ["POW"]
-        };
-
         int seed = Mathf.Abs(Mathf.RoundToInt((float)(_elapsed * 97.0))) + _platformerScore * 7 + _platformerDeaths * 19;
-        return words[seed % words.Length];
+        return OnomatopoeiaVocabulary.Pick(kind, seed);
     }
 
     private static string ComicWordForPlayerLoss(string reason)
@@ -8105,6 +8126,7 @@ public partial class Main : Control
         public int enemyShotDamage { get; set; } = 1;
         public int playerShotPower { get; set; } = 1;
         public bool explosionsDamageText { get; set; } = true;
+        public bool onomatopoeiaEnabled { get; set; } = true;
         public int platformerScore { get; set; }
         public int platformerLives { get; set; } = 3;
         public int platformerDeaths { get; set; }
