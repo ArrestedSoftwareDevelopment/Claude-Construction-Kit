@@ -7,10 +7,22 @@ namespace Dack;
 
 public sealed record PlayfieldRecommendation(
     string Playset,
-    float Score,
+    float NaturalFit,
+    float ConstructionCost,
+    float Confidence,
     string Reason,
     string SuggestedConstruction
-);
+)
+{
+    public float Score => Mathf.Clamp(NaturalFit * 0.62f + (1f - ConstructionCost) * 0.18f + Confidence * 0.20f, 0f, 1f);
+    public string Readiness => ConstructionCost switch
+    {
+        <= 0.25f => "Ready to play",
+        <= 0.50f => "Light construction",
+        <= 0.72f => "Moderate construction",
+        _ => "Construction-heavy"
+    };
+}
 
 public sealed record PlayfieldProfile(
     float TextDensity,
@@ -35,6 +47,8 @@ public sealed record PlayfieldProfile(
 
         IEnumerable<string> ranked = Recommendations.Select((recommendation, index) =>
             $"{index + 1}. {recommendation.Playset}  {recommendation.Score:P0}\n"
+            + $"   Natural fit {recommendation.NaturalFit:P0}  •  build cost {recommendation.ConstructionCost:P0}  •  confidence {recommendation.Confidence:P0}\n"
+            + $"   {recommendation.Readiness}\n"
             + $"   {recommendation.Reason}\n"
             + $"   Add: {recommendation.SuggestedConstruction}");
         return metrics + "\n\n" + string.Join("\n\n", ranked);
@@ -49,7 +63,9 @@ public static class PlayfieldProfiler
         IReadOnlyList<Rect2> textBricks,
         IReadOnlyList<Rect2> textWords,
         IReadOnlyList<Rect2> textLines,
-        IReadOnlyList<Rect2> bonusAnchors)
+        IReadOnlyList<Rect2> bonusAnchors,
+        int paragraphCount = 0,
+        int visualElementCount = 0)
     {
         float width = Mathf.Max(1f, image.GetWidth());
         float height = Mathf.Max(1f, image.GetHeight());
@@ -72,7 +88,8 @@ public static class PlayfieldProfiler
             + backgroundConfidence * 0.15f);
         float objectRepetition = Clamp01(
             EstimateRepeatedWidths(textBricks) * 0.70f
-            + Mathf.Min(bonusAnchors.Count / 10f, 1f) * 0.30f);
+            + Mathf.Min((bonusAnchors.Count + visualElementCount) / 14f, 1f) * 0.22f
+            + Mathf.Min(paragraphCount / 10f, 1f) * 0.08f);
 
         List<PlayfieldRecommendation> recommendations = BuildRecommendations(
             textDensity,
@@ -111,31 +128,43 @@ public static class PlayfieldProfiler
             Recommend(
                 "Side-View Platformer",
                 horizontal * 0.38f + vertical * 0.18f + text * 0.22f + destructibility * 0.22f,
+                0.16f + (1f - vertical) * 0.24f + (1f - horizontal) * 0.12f,
+                Confidence(background, horizontal, vertical, text),
                 Strongest((horizontal, "continuous horizontal text rows"), (vertical, "useful vertical progression"), (text, "dense document terrain")),
                 vertical < 0.45f ? "ladders or elevators between isolated rows" : "start, goal, and a few traversal hazards"),
             Recommend(
                 "Brickbat",
                 destructibility * 0.42f + text * 0.26f + repetition * 0.18f + background * 0.14f,
+                0.14f + (1f - open) * 0.12f + (1f - destructibility) * 0.10f,
+                Confidence(background, destructibility, text, repetition),
                 Strongest((destructibility, "many viable letter/word targets"), (text, "high text density"), (repetition, "repeated target-sized objects")),
                 "paddle zone, launch point, and HUD-safe whitespace"),
             Recommend(
                 "Pinball",
-                open * 0.38f + background * 0.22f + (1f - text) * 0.17f + repetition * 0.13f + vertical * 0.10f,
+                open * 0.18f + background * 0.12f + (1f - text) * 0.10f + repetition * 0.22f + vertical * 0.18f + destructibility * 0.10f,
+                0.78f - open * 0.12f - repetition * 0.08f - vertical * 0.05f,
+                Confidence(background, open, repetition, vertical),
                 Strongest((open, "room for ball travel"), (background, "recoverable background regions"), (vertical, "a useful vertical table span")),
                 "table boundary, drain, two flippers, and a plunger"),
             Recommend(
                 "Maze / Snake",
                 grid * 0.35f + text * 0.22f + vertical * 0.20f + repetition * 0.13f + open * 0.10f,
+                0.38f + (1f - grid) * 0.32f,
+                Confidence(background, grid, text, repetition),
                 Strongest((grid, "regular cell-like structure"), (text, "glyphs and words can become tunnels or goals"), (vertical, "routes can span the page")),
                 "grid confirmation, start cell, goals, and blocked regions"),
             Recommend(
                 "Tower Defense / Escort",
                 grid * 0.30f + open * 0.24f + repetition * 0.18f + horizontal * 0.14f + vertical * 0.14f,
+                0.52f + (1f - grid) * 0.16f + (1f - open) * 0.08f,
+                Confidence(background, grid, open, repetition),
                 Strongest((grid, "repeatable placement structure"), (open, "available build space"), (repetition, "candidate build points")),
                 "route, entry/exit markers, defend zone, and build sockets"),
             Recommend(
                 "Racing / Route",
                 open * 0.30f + horizontal * 0.28f + vertical * 0.16f + background * 0.14f + grid * 0.12f,
+                0.54f + (1f - open) * 0.12f + (1f - horizontal) * 0.08f,
+                Confidence(background, open, horizontal, grid),
                 Strongest((horizontal, "long lateral routes"), (open, "steering room"), (grid, "route-aligned structure")),
                 "track/path confirmation, starting line, direction, and checkpoints")
         ];
@@ -146,9 +175,28 @@ public static class PlayfieldProfiler
             .ToList();
     }
 
-    private static PlayfieldRecommendation Recommend(string playset, float score, string reason, string additions)
+    private static PlayfieldRecommendation Recommend(
+        string playset,
+        float naturalFit,
+        float constructionCost,
+        float confidence,
+        string reason,
+        string additions)
     {
-        return new PlayfieldRecommendation(playset, Clamp01(score), reason, additions);
+        return new PlayfieldRecommendation(
+            playset,
+            Clamp01(naturalFit),
+            Clamp01(constructionCost),
+            Clamp01(confidence),
+            reason,
+            additions);
+    }
+
+    private static float Confidence(float background, params float[] evidence)
+    {
+        float strongest = evidence.Length == 0 ? 0f : evidence.Max();
+        float agreement = evidence.Length == 0 ? 0f : evidence.Average();
+        return Clamp01(0.22f + background * 0.24f + strongest * 0.30f + agreement * 0.24f);
     }
 
     private static string Strongest(params (float score, string reason)[] evidence)

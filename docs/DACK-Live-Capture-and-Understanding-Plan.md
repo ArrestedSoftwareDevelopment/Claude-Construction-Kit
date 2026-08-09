@@ -4,6 +4,20 @@
 **Authority:** Companion to [ADR-0009](adr/ADR-0009-shared-snapshot-environment-map.md), [ADR-0012](adr/ADR-0012-snapshot-analysis-clone-state-separation.md), and [ADR-0013](adr/ADR-0013-tile-backed-native-pixel-clone-rendering.md)
 **Scope:** Windows desktop, monitor, window, region, Snapshot, and incremental scene analysis
 
+## RAD implementation checkpoint — 2026-08-09
+
+The first native-resolution vertical slice now exists in the Godot RAD:
+
+- `SnapshotBaseline.Admit` assigns a content-addressed Snapshot identity and retains the untouched RGBA8 native pixel dimensions.
+- `SnapshotAnalyzer` emits one immutable, algorithm-versioned `AnalysisRevision` with a regional background field, per-native-pixel ink confidence, stable glyph/word/line/platform/bonus-anchor regions, exact ink runs, and a spatial index.
+- Medium and light gray text and antialiased edges are classified by difference from the regional background, not by a hard "black pixel" threshold.
+- The compatibility rectangles consumed by Platformer, Brickbat, Pinball, OCR targeting, and profiling are now projections of that one revision rather than independent detector passes.
+- `WorkingCloneMutationService` restores analyzed ink to the regional background and deactivates the same stable glyph regions queried by collision and visibility. The original image and immutable Analysis remain untouched.
+- Reset reconstructs the clone pixels from the baseline and clears region runtime state together.
+- The Understand panel reports the Snapshot/revision identity and detected geometry counts. Snapshot sidecars record the detector identity/version.
+
+This is deliberately a foundation, not the completed live-capture feature. The current default source adapter still admits the RAD screenshot from disk; Windows monitor/window/region providers, tiled dirty uploads, serialized Analysis/OCR caches, creator correction UI, and refresh/rebind review remain subsequent steps.
+
 DACK's live-desktop promise is not “put sprites on a screenshot.” It is:
 
 > capture a safe, native-resolution view of a real desktop or document; understand enough of its structure to make it playable; preserve that understanding as a reusable Snapshot; and update only what actually changed.
@@ -97,6 +111,8 @@ The Workbench provides independent guide layers:
 - commands such as `treat as one object`, `split along this edge`, `repeat this rule by cell`, and `ignore this toolbar`.
 
 A rectangular grid records origin, cell width/height, rows/columns, rotation, and snapping. A hex grid records origin, radius, pointy/flat orientation, rotation, and bounds. These are guides and optional gameplay topology; they never resample or overwrite Snapshot pixels. Ordinary UI must not be forced into a grid when `None` is the more truthful interpretation.
+
+The RAD now reserves this seam explicitly through `IntakeRecipe`, `IntakeGridGuide`, `IntakeRegionGuide`, `AnalysisGuideHints`, and `IIntakeAnalysisGuideContributor`. A future rectangular/hex workbench contributes accepted foreground/background/object hints at analysis time. Empty recipes remain fully valid, so capture, OCR, and geometry discovery never depend on a grid. Grid dragging and rendering therefore stay a separate UI/tool module while its saved evidence composes through the common recipe.
 
 Workbench authorship lives in an independent, versioned `IntakeRecipe`, because guides and seeds may exist before any detector region exists. Each guide has a stable ID, Snapshot binding/transform, geometry, role/label, authority, accepted state, and undo history. Creator evidence outranks detector guesses, survives Save/Load, and can be mapped/reviewed during an explicit source refresh.
 
@@ -302,7 +318,15 @@ Each data-driven `ToolkitDescriptor` declares preferred affordances, negative ev
 
 DACK ranks several plausible game types, explains the strongest evidence, and identifies what must be added—for example ladders between text rows, a pinball table boundary, a tower-defense route, or racing checkpoints. Recommendations use plain labels such as **Strong fit**, **Good fit**, and **Experimental**. `Preview` creates a reversible noncommitted draft; `Apply` is the explicit command that selects a family or creates starter construction. Merely visiting Understand, switching task workspace, or selecting a family/preset never changes the level.
 
-The first implemented profiler is deliberately provisional. It derives geometry-only recommendations from the existing text platforms, glyph/word/line candidates, background coherence, and repeated target sizes. It currently ranks Side-View Platformer, Brickbat, Pinball, Maze/Snake, Tower Defense/Escort, and Racing/Route, exposes the best three in Understand mode, and does not require OCR. Its percentages are uncalibrated compatibility scores. Rectangle/icon hierarchy, calibrated guide evidence, negative evidence, and source-family hints will replace weak heuristics as those passes come online; profiler feature/schema version is part of the cache key and diagnostics.
+The first implemented profiler is deliberately provisional. It derives geometry-only recommendations from the existing text platforms, glyph/word/line candidates, background coherence, repeated target sizes, paragraph blocks, and major visual elements. It currently ranks Side-View Platformer, Brickbat, Pinball, Maze/Snake, Tower Defense/Escort, and Racing/Route, exposes the best three in Understand mode, and does not require OCR.
+
+Every recommendation now reports three separate uncalibrated signals instead of one ambiguous percentage:
+
+- **Natural fit:** how strongly the untouched interpreted playfield already affords the game family.
+- **Construction cost:** how much explicit creator work is still implied: boundaries, routes, flippers, ladders, goals, sockets, and similar essentials.
+- **Interpretation confidence:** how coherent and mutually supporting the current geometry evidence is.
+
+The displayed rank combines these only to order suggestions; the UI always exposes all three and a readiness phrase. Thus a sparse desktop can be described honestly as a clean canvas for building a Pinball table without being called a naturally complete Pinball layout. Rectangle/icon hierarchy, calibrated guide evidence, negative evidence, and source-family hints will replace weak heuristics as those passes come online; profiler feature/schema version is part of the cache key and diagnostics.
 
 ## 4. Shared region model
 

@@ -7,6 +7,8 @@ namespace Dack;
 
 public partial class BuilderCard : PanelContainer
 {
+    public const float StandardWidth = 292f;
+    public const float StandardHeight = 178f;
     public CardDefinition Definition { get; }
     public string CardKind { get; }
     public string CardId { get; }
@@ -32,7 +34,9 @@ public partial class BuilderCard : PanelContainer
         CardSubtitle = definition.Subtitle;
         TooltipText = definition.Details;
         MouseFilter = MouseFilterEnum.Stop;
-        SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        CustomMinimumSize = new Vector2(StandardWidth, StandardHeight);
+        SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        SizeFlagsVertical = SizeFlags.ShrinkBegin;
         AddThemeStyleboxOverride("panel", CardStyle("#FFF8E8", "#5CB8A7"));
 
         MarginContainer margin = new()
@@ -58,6 +62,7 @@ public partial class BuilderCard : PanelContainer
 
         Label titleLabel = Text(definition.Title, "#202A34", 13);
         titleLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        titleLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         top.AddChild(titleLabel);
 
         Button use = new()
@@ -71,6 +76,7 @@ public partial class BuilderCard : PanelContainer
         top.AddChild(use);
 
         Label subtitleLabel = Text(definition.Subtitle, "#46515C", 11);
+        subtitleLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         root.AddChild(subtitleLabel);
 
         Label provenance = Text($"{definition.Provenance}  |  {definition.License}  |  {definition.ExportStatus}", "#5A6570", 9);
@@ -82,6 +88,8 @@ public partial class BuilderCard : PanelContainer
 
         Label detailsLabel = Text(definition.Details, "#6C7782", 10);
         detailsLabel.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        detailsLabel.MaxLinesVisible = 3;
+        detailsLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         root.AddChild(detailsLabel);
 
         HBoxContainer actions = new();

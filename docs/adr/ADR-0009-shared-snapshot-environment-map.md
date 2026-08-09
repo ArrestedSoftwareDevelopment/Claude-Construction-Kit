@@ -31,6 +31,14 @@ DACK will create one cached **Analysis Revision** (called â€œSnapshot Analysisâ€
 
 OCR remains optional. It attaches meaning to geometry but is not required for collision, mutation, save/load, or ordinary play.
 
+### First executable contract (RAD, 2026-08-09)
+
+The first implementation establishes `SnapshotBaseline`, `AnalysisRevision`, `AnalysisRegion`, `BackgroundField`, `RegionRuntimeState`, and `WorkingCloneMutationService`. One color-aware native-pixel confidence mask now feeds glyph, word, line, platform, bonus-anchor, collision, visibility, erasure, and OCR-target compatibility views. This specifically replaces the RAD's separate black/dark-pixel scans, which could disagree about gray headings and antialiased pixels.
+
+Stable derived IDs currently use Snapshot identity + region kind + native bounds. This is deterministic for an unchanged Snapshot/revision. Refresh/rebind still needs the planned region-matching layer before IDs can survive a changed baseline. The current coarse background tiles are a Stage 1 model; gradients, patterned surfaces, Windows dark mode, and creator-confirmed regional corrections remain explicit extensions rather than reasons to fork another detector.
+
+Rectangular/hex grids are represented as independent Intake guides. They may contribute accepted hints through the analysis extension point, but they neither own nor resample source pixels and are not required for capture or analysis.
+
 ## Consequences
 
 ### Positive

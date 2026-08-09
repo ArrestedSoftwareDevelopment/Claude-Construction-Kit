@@ -25,7 +25,9 @@ public partial class CardSlot : PanelContainer
         _acceptedKinds = acceptedKinds;
         TooltipText = description;
         MouseFilter = MouseFilterEnum.Stop;
-        SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        CustomMinimumSize = new Vector2(BuilderCard.StandardWidth, 82f);
+        SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+        SizeFlagsVertical = SizeFlags.ShrinkBegin;
 
         StyleBoxFlat style = new()
         {

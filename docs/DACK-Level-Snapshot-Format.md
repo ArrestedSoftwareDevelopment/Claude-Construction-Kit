@@ -25,6 +25,8 @@ This turns the current proof-of-concept loop into an intentional workflow:
 
 The key promise: the original source remains untouched. DACK always works on a clone.
 
+The current RAD writes Snapshot and Analysis identities/version into the PNG sidecar and uses one in-memory regional analysis for geometry and mutation. The full ZIP-compatible package round-trip described below is still the authority: the next persistence step must serialize the immutable Analysis revision (including its regional background model, stable regions/masks, guide references, and optional OCR enrichment cache) rather than recomputing it silently on load.
+
 ## Normative Version, Identity, and Coordinate Contract
 
 This section is the authoritative contract for saved levels. Prototype save code may temporarily implement only part of it, but new persistence work should converge here rather than create another level format.

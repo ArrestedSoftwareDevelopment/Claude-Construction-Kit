@@ -3521,6 +3521,8 @@ public partial class Main : Control
         understand.AddChild(CockpitHeading("UNDERSTAND"));
         understand.AddChild(CockpitHeading("PLAYFIELD PROFILE"));
         understand.AddChild(CockpitNote("Provisional geometry-only recommendations. OCR may enrich their meaning later but is not required."));
+        understand.AddChild(CockpitHeading("SNAPSHOT ANALYSIS"));
+        understand.AddChild(CockpitNote(_playfield.AnalysisSummary));
         _playfieldProfileLabel = CockpitNote("Waiting for a captured Snapshot.");
         understand.AddChild(_playfieldProfileLabel);
         _playfieldRecommendationButtons = new VBoxContainer();
@@ -3529,6 +3531,45 @@ public partial class Main : Control
         Button refreshProfile = Button("Refresh Recommendations");
         refreshProfile.Pressed += RefreshPlayfieldProfile;
         understand.AddChild(refreshProfile);
+        understand.AddChild(CockpitHeading("REGION OBJECTS"));
+        understand.AddChild(CockpitNote("Promote detected clone content into a movable object. The immutable Snapshot remains untouched."));
+        Button promoteParagraph = Button("Promote Largest Paragraph");
+        promoteParagraph.Pressed += () => PromoteAnalyzedRegion(AnalysisRegionKind.Paragraph, "paragraph");
+        Button promoteVisual = Button("Promote Largest Visual Element");
+        promoteVisual.Pressed += () => PromoteAnalyzedRegion(AnalysisRegionKind.VisualElement, "visual element");
+        understand.AddChild(ButtonRow(promoteParagraph, promoteVisual));
+        Button clearRegionObjects = Button("Clear Region Objects");
+        clearRegionObjects.Pressed += () =>
+        {
+            _playfield.ClearTransformableRegions();
+            MarkSessionDirty("Cleared transformable region objects");
+            _inspectorText.Text = "Transformable region objects cleared. The Snapshot and its Analysis remain unchanged.";
+        };
+        understand.AddChild(clearRegionObjects);
+        understand.AddChild(CockpitHeading("IMPORT REVIEW"));
+        understand.AddChild(CockpitNote("Compare cyan candidate boxes with your own reading of the playfield. Assessments are bound to this exact Snapshot and detector revision."));
+        Button nextRegion = Button("Next Candidate");
+        nextRegion.Pressed += () =>
+        {
+            if (!_playfield.SelectNextAssessmentCandidate())
+                _inspectorText.Text = "No paragraph or major visual candidates are available for review.";
+        };
+        Button accurateRegion = Button("Accurate");
+        accurateRegion.Pressed += () =>
+        {
+            if (_playfield.AssessCurrentCandidate(true))
+                MarkSessionDirty("Accepted importer region assessment");
+        };
+        Button rejectRegion = Button("Reject");
+        rejectRegion.Pressed += () =>
+        {
+            if (_playfield.AssessCurrentCandidate(false))
+                MarkSessionDirty("Rejected importer region assessment");
+        };
+        understand.AddChild(ButtonRow(nextRegion, accurateRegion, rejectRegion));
+        Button saveAssessment = Button("Save Assessment");
+        saveAssessment.Pressed += SaveAnalysisAssessment;
+        understand.AddChild(saveAssessment);
         understand.AddChild(CockpitHeading("WORD SENSE"));
         understand.AddChild(CockpitNote(_playfield.Ocr.StatusText));
         understand.AddChild(CockpitHeading("DISPLAY LAYOUT"));
@@ -5593,7 +5634,10 @@ public partial class Main : Control
             sourceName = _playfield.CapturedPageSourceName,
             playsetMode = _playsetMode.ToString(),
             nativeWidth = _playfield.CapturedPageSize.X,
-            nativeHeight = _playfield.CapturedPageSize.Y
+            nativeHeight = _playfield.CapturedPageSize.Y,
+            snapshotId = _playfield.SnapshotId,
+            analysisRevisionId = _playfield.AnalysisRevisionId,
+            analysisAlgorithmVersion = _playfield.AnalysisAlgorithmVersion
         };
         string metadataPath = Path.ChangeExtension(outputPath, ".json");
         File.WriteAllText(metadataPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
@@ -7644,6 +7688,29 @@ public partial class Main : Control
         return panel;
     }
 
+    private void PromoteAnalyzedRegion(AnalysisRegionKind kind, string label)
+    {
+        if (!_playfield.PromoteLargestRegion(kind))
+        {
+            _inspectorText.Text = $"No unused {label} candidate is available in the current Snapshot Analysis.";
+            return;
+        }
+
+        MarkSessionDirty($"Promoted analyzed {label}");
+        _inspectorText.Text = $"The largest unused {label} is now a clone-bound object. Drag its body to move it, the yellow corner to scale it, or the green handle to rotate it. The original source and immutable Snapshot were not edited.";
+    }
+
+    private void SaveAnalysisAssessment()
+    {
+        string outputPath = Path.Combine(GetSnapshotDirectory(), "analysis-assessment-latest.json");
+        if (!_playfield.TrySaveAnalysisAssessment(outputPath))
+        {
+            _inspectorText.Text = "No active Snapshot Analysis assessment is available to save.";
+            return;
+        }
+        _inspectorText.Text = $"Importer assessment saved.\n\n{outputPath}\n\n{_playfield.AssessmentSummary}\n\nThe record is bound to the current Snapshot ID, Analysis revision, and algorithm version so future importer results can be compared honestly.";
+    }
+
     private void RefreshPlayfieldProfile()
     {
         if (_playfieldProfileLabel is null || _playfieldRecommendationButtons is null)
@@ -7662,8 +7729,8 @@ public partial class Main : Control
         _playfieldProfileLabel.Text = profile.Summary();
         foreach (PlayfieldRecommendation recommendation in profile.Recommendations)
         {
-            Button tryRecommendation = Button($"Try {recommendation.Playset}");
-            tryRecommendation.TooltipText = recommendation.Reason + " " + recommendation.SuggestedConstruction;
+            Button tryRecommendation = Button($"Try {recommendation.Playset} ({recommendation.NaturalFit:P0} fit)");
+            tryRecommendation.TooltipText = $"{recommendation.Readiness}. Build cost {recommendation.ConstructionCost:P0}; confidence {recommendation.Confidence:P0}. {recommendation.Reason} {recommendation.SuggestedConstruction}";
             tryRecommendation.Pressed += () => ApplyPlayfieldRecommendation(recommendation);
             _playfieldRecommendationButtons.AddChild(tryRecommendation);
         }
@@ -7680,7 +7747,7 @@ public partial class Main : Control
         };
         SetPlaysetMode(mode);
         MarkSessionDirty($"Applied {recommendation.Playset} recommendation");
-        _inspectorText.Text = $"{recommendation.Playset} selected from the Snapshot profile.\n\nWhy: {recommendation.Reason}\n\nSuggested construction: {recommendation.SuggestedConstruction}\n\nThis recommendation is an opening move only; every toolkit remains available.";
+        _inspectorText.Text = $"{recommendation.Playset} selected from the Snapshot profile.\n\nNatural fit: {recommendation.NaturalFit:P0}\nConstruction cost: {recommendation.ConstructionCost:P0} ({recommendation.Readiness})\nInterpretation confidence: {recommendation.Confidence:P0}\n\nWhy: {recommendation.Reason}\n\nSuggested construction: {recommendation.SuggestedConstruction}\n\nThis recommendation is an opening move only; every toolkit remains available.";
     }
 
     private Control BuildActorInstanceInspector()
@@ -8147,6 +8214,9 @@ public partial class Main : Control
         public string playsetMode { get; set; } = "";
         public int nativeWidth { get; set; }
         public int nativeHeight { get; set; }
+        public string snapshotId { get; set; } = "";
+        public string analysisRevisionId { get; set; } = "";
+        public string analysisAlgorithmVersion { get; set; } = "";
     }
 
     private sealed class LevelWorldObject

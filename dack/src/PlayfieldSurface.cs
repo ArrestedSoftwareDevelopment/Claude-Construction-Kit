@@ -2,6 +2,8 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 
 namespace Dack;
 
@@ -15,6 +17,7 @@ public partial class PlayfieldSurface : Control
     private CapturedPageFrame? _capturedPage;
     private readonly PsychedelicEffects _letterEffects = new();
     private readonly List<WorldObject> _placedWorldObjects = [];
+    private readonly List<RegionObjectVisual> _regionObjects = [];
     private readonly RandomNumberGenerator _placementRandom = new();
     private Vector2[] _playerShotPositions = [];
     private Vector2[] _enemyShotPositions = [];
@@ -22,6 +25,11 @@ public partial class PlayfieldSurface : Control
     private int _selectedWorldObjectIndex = -1;
     private int _draggedHandle = -1;
     private Vector2 _dragBodyOffset;
+    private int _selectedRegionObjectIndex = -1;
+    private int _regionObjectDragMode = -1;
+    private Vector2 _regionObjectDragOffset;
+    private AnalysisAssessmentSession? _assessment;
+    private int _assessmentCandidateIndex = -1;
     private double _elapsed;
 
     public float TextUnitPixels { get; set; } = 7f;
@@ -30,6 +38,24 @@ public partial class PlayfieldSurface : Control
     public bool HasCapturedPage => _capturedPage is not null;
     public string CapturedPageSourceName => _capturedPage?.SourceName ?? string.Empty;
     public Vector2I CapturedPageSize => _capturedPage?.PixelSize ?? Vector2I.Zero;
+    public string SnapshotId => _capturedPage?.Baseline.Id ?? string.Empty;
+    public string AnalysisRevisionId => _capturedPage?.Analysis.Id ?? string.Empty;
+    public string AnalysisAlgorithmVersion => _capturedPage?.Analysis.AlgorithmVersion ?? string.Empty;
+    public string AnalysisSummary
+    {
+        get
+        {
+            if (_capturedPage is null)
+                return "No native Snapshot has been analyzed.";
+            AnalysisRevision analysis = _capturedPage.Analysis;
+            return $"Native Snapshot: {_capturedPage.PixelSize.X} x {_capturedPage.PixelSize.Y}\n"
+                + $"Revision: {analysis.Id} ({analysis.AlgorithmVersion})\n"
+                + $"Glyphs {analysis.OfKind(AnalysisRegionKind.Glyph).Count}  •  words {analysis.OfKind(AnalysisRegionKind.Word).Count}  •  lines {analysis.OfKind(AnalysisRegionKind.Line).Count}\n"
+                + $"Paragraph blocks {analysis.OfKind(AnalysisRegionKind.Paragraph).Count}  •  major visual elements {analysis.OfKind(AnalysisRegionKind.VisualElement).Count}\n"
+                + $"UI/bonus objects {analysis.OfKind(AnalysisRegionKind.BonusAnchor).Count}  •  intake guides {analysis.AppliedGuideIds.Length}\n"
+                + "One color-aware mask supplies collision, erasure, OCR targets, and visibility.";
+        }
+    }
     public PlayfieldProfile? Profile => _capturedPage?.Profile;
     public bool ShowEditorOnlyObjects { get; set; }
     public bool EditorMode { get; set; } = true;
@@ -58,6 +84,9 @@ public partial class PlayfieldSurface : Control
 
     public override void _Ready()
     {
+        if (SnapshotFixtureAudit.IsRequested())
+            SnapshotFixtureAudit.Run();
+
         MouseFilter = MouseFilterEnum.Pass;
         _placementRandom.Randomize();
         _brick = LoadPng("res://assets/third_party/8-bit-dungeon/brick-solid.png");
@@ -66,6 +95,8 @@ public partial class PlayfieldSurface : Control
         _fireballExplosion = LoadPng("res://assets/project/effects/fireball-impact-explosion.png");
         _legacyEnemyDeath = LoadPng("res://assets/project/effects/legacy-enemy-death.png");
         _capturedPage = CapturedPageImportModule.TryLoadDefault();
+        if (_capturedPage is not null)
+            _assessment = new AnalysisAssessmentSession(_capturedPage.Baseline.Id, _capturedPage.Analysis.Id, _capturedPage.Analysis.AlgorithmVersion);
         Resized += QueueRedraw;
         SetProcess(true);
     }
@@ -114,14 +145,29 @@ public partial class PlayfieldSurface : Control
         {
             if (mouseButton.Pressed)
             {
+                if (TryBeginRegionObjectDrag(mouseButton.Position))
+                {
+                    AcceptEvent();
+                    return;
+                }
                 if (TryBeginWorldObjectDrag(mouseButton.Position))
                     AcceptEvent();
+            }
+            else if (_regionObjectDragMode != -1)
+            {
+                _regionObjectDragMode = -1;
+                AcceptEvent();
             }
             else if (_draggedHandle != -1)
             {
                 _draggedHandle = -1;
                 AcceptEvent();
             }
+        }
+        else if (inputEvent is InputEventMouseMotion regionMotion && _selectedRegionObjectIndex >= 0 && _regionObjectDragMode != -1)
+        {
+            DragSelectedRegionObject(regionMotion.Position);
+            AcceptEvent();
         }
         else if (inputEvent is InputEventMouseMotion motion && _selectedWorldObjectIndex >= 0 && _draggedHandle != -1)
         {
@@ -203,19 +249,108 @@ public partial class PlayfieldSurface : Control
         return GetTextObjectRegions(TextObjectGranularity.Letter);
     }
 
+    public IReadOnlyList<AnalysisRegion> GetTransformableRegionCandidates()
+    {
+        if (_capturedPage is null)
+            return Array.Empty<AnalysisRegion>();
+
+        List<AnalysisRegion> candidates = [];
+        foreach (AnalysisRegion region in _capturedPage.Analysis.Regions)
+        {
+            if (TransformableRegionObject.IsEligible(region.Kind))
+                candidates.Add(region);
+        }
+        return candidates;
+    }
+
+    public string AssessmentSummary => _assessment?.Summary() ?? "No Snapshot Analysis is available for review.";
+
+    public bool SelectNextAssessmentCandidate()
+    {
+        AnalysisRegion[] candidates = AssessmentCandidates();
+        if (candidates.Length == 0)
+            return false;
+        for (int offset = 1; offset <= candidates.Length; offset++)
+        {
+            int index = (_assessmentCandidateIndex + offset + candidates.Length) % candidates.Length;
+            if (_assessment is null || !_assessment.IsReviewed(candidates[index].Id))
+            {
+                _assessmentCandidateIndex = index;
+                PublishAssessmentCandidate(candidates[index]);
+                QueueRedraw();
+                return true;
+            }
+        }
+        _assessmentCandidateIndex = (_assessmentCandidateIndex + 1 + candidates.Length) % candidates.Length;
+        PublishAssessmentCandidate(candidates[_assessmentCandidateIndex]);
+        QueueRedraw();
+        return true;
+    }
+
+    public bool AssessCurrentCandidate(bool accepted)
+    {
+        AnalysisRegion? current = CurrentAssessmentCandidate();
+        if (current is null || _assessment is null)
+            return false;
+        _assessment.Assess(current, accepted ? AnalysisAssessmentVerdict.Accepted : AnalysisAssessmentVerdict.Rejected);
+        WorldObjectChanged?.Invoke($"Analysis region marked {(accepted ? "accurate" : "rejected")}");
+        SelectNextAssessmentCandidate();
+        return true;
+    }
+
+    public bool TrySaveAnalysisAssessment(string outputPath)
+    {
+        if (_assessment is null || string.IsNullOrWhiteSpace(outputPath))
+            return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        File.WriteAllText(outputPath, JsonSerializer.Serialize(_assessment, new JsonSerializerOptions { WriteIndented = true }));
+        return true;
+    }
+
+    public bool PromoteLargestRegion(AnalysisRegionKind kind)
+    {
+        if (_capturedPage is null || !TransformableRegionObject.IsEligible(kind))
+            return false;
+
+        AnalysisRegion? candidate = _capturedPage.Analysis.OfKind(kind)
+            .Where(region => !_regionObjects.Any(visual => visual.Instance.SourceRegionId == region.Id))
+            .OrderByDescending(region => region.Bounds.Size.X * region.Bounds.Size.Y)
+            .FirstOrDefault();
+        if (candidate is null)
+            return false;
+
+        TransformableRegionObject instance = TransformableRegionObject.FromRegion(candidate);
+        Image crop = _capturedPage.Image.GetRegion(candidate.Bounds);
+        _regionObjects.Add(new RegionObjectVisual(instance, ImageTexture.CreateFromImage(crop)));
+        _selectedRegionObjectIndex = _regionObjects.Count - 1;
+        _selectedWorldObjectIndex = -1;
+        PublishRegionObjectSelection();
+        WorldObjectChanged?.Invoke($"{kind} promoted to transformable clone object");
+        QueueRedraw();
+        return true;
+    }
+
+    public void ClearTransformableRegions()
+    {
+        _regionObjects.Clear();
+        _selectedRegionObjectIndex = -1;
+        _regionObjectDragMode = -1;
+        WorldObjectChanged?.Invoke("Transformable region objects cleared");
+        QueueRedraw();
+    }
+
     public Rect2[] GetTextObjectRegions(TextObjectGranularity granularity)
     {
         if (_capturedPage is not null)
         {
-            Rect2[] sourceRects = granularity switch
+            AnalysisRegionKind kind = granularity switch
             {
-                TextObjectGranularity.BonusAnchor => _capturedPage.BonusAnchors,
-                TextObjectGranularity.Word => _capturedPage.TextWords,
-                TextObjectGranularity.Line => _capturedPage.TextLines,
-                _ => _capturedPage.TextBricks
+                TextObjectGranularity.BonusAnchor => AnalysisRegionKind.BonusAnchor,
+                TextObjectGranularity.Word => AnalysisRegionKind.Word,
+                TextObjectGranularity.Line => AnalysisRegionKind.Line,
+                _ => AnalysisRegionKind.Glyph
             };
-
-            return GetCapturedRects(_capturedPage, sourceRects, activeOnly: true);
+            return GetCapturedAnalysisRects(_capturedPage, kind, activeOnly: true);
         }
 
         return GetPlatforms();
@@ -227,6 +362,12 @@ public partial class PlayfieldSurface : Control
             return true;
 
         Rect2 sourceRegion = DisplayToSourceRect(_capturedPage, displayRegion).Grow(2f);
+        Rect2I sourceBounds = ClampToImage(_capturedPage.Image, sourceRegion);
+        foreach (AnalysisRegion glyph in _capturedPage.Analysis.Query(sourceBounds, AnalysisRegionKind.Glyph))
+        {
+            if (_capturedPage.RegionState.IsActive(glyph.Id))
+                return true;
+        }
         return HasCurrentInkInRegion(_capturedPage, sourceRegion);
     }
 
@@ -280,9 +421,8 @@ public partial class PlayfieldSurface : Control
             return;
 
         Rect2 sourceRegion = DisplayToSourceRect(_capturedPage, region);
-        Color fill = SampleBackgroundColor(_capturedPage.OriginalImage, sourceRegion.Grow(4f));
-        FloodEraseConnectedInk(_capturedPage, sourceRegion, fill);
-        CleanupTinyInkSpecks(_capturedPage, sourceRegion.Grow(9f), fill);
+        Rect2I sourceBounds = ClampToImage(_capturedPage.Image, sourceRegion);
+        WorkingCloneMutationService.Erase(_capturedPage, sourceBounds);
 
         if (_capturedPage.Texture is ImageTexture imageTexture)
             imageTexture.Update(_capturedPage.Image);
@@ -323,6 +463,7 @@ public partial class PlayfieldSurface : Control
             new Rect2I(Vector2I.Zero, _capturedPage.PixelSize),
             Vector2I.Zero
         );
+        _capturedPage.RegionState.Reset();
 
         if (_capturedPage.Texture is ImageTexture imageTexture)
             imageTexture.Update(_capturedPage.Image);
@@ -877,6 +1018,7 @@ public partial class PlayfieldSurface : Control
         if (_capturedPage is not null)
         {
             DrawCapturedPage(_capturedPage);
+            DrawTransformableRegionObjects(_capturedPage);
             DrawToolkitMargins(GetCapturedPageDrawRect(_capturedPage));
             return;
         }
@@ -893,6 +1035,189 @@ public partial class PlayfieldSurface : Control
     private void DrawCapturedPage(CapturedPageFrame frame)
     {
         DrawTextureRect(frame.Texture, GetCapturedPageDrawRect(frame), false);
+    }
+
+    private void DrawTransformableRegionObjects(CapturedPageFrame frame)
+    {
+        foreach (RegionObjectVisual visual in _regionObjects)
+            DrawRegionSourceCover(frame, visual.Instance.SourceBounds);
+
+        foreach (RegionObjectVisual visual in _regionObjects)
+        {
+            TransformableRegionObject instance = visual.Instance;
+            DrawSetTransform(instance.Position + instance.Pivot, Mathf.DegToRad(instance.RotationDegrees), instance.Scale);
+            Color modulate = new(1f, 1f, 1f, Mathf.Clamp(instance.Opacity, 0f, 1f));
+            DrawTextureRect(visual.Texture, new Rect2(-instance.Pivot, instance.SourceBounds.Size), false, modulate);
+            DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
+        }
+
+        if (EditorMode)
+        {
+            DrawSelectedRegionObjectHandles();
+            DrawAssessmentCandidate();
+        }
+    }
+
+    private void DrawRegionSourceCover(CapturedPageFrame frame, Rect2I sourceBounds)
+    {
+        const int patch = 16;
+        for (int y = sourceBounds.Position.Y; y < sourceBounds.End.Y; y += patch)
+        {
+            for (int x = sourceBounds.Position.X; x < sourceBounds.End.X; x += patch)
+            {
+                int width = Math.Min(patch, sourceBounds.End.X - x);
+                int height = Math.Min(patch, sourceBounds.End.Y - y);
+                DrawRect(new Rect2(x, y, width, height), frame.Analysis.Background.At(x + width / 2, y + height / 2), true);
+            }
+        }
+    }
+
+    private void DrawSelectedRegionObjectHandles()
+    {
+        if (_selectedRegionObjectIndex < 0 || _selectedRegionObjectIndex >= _regionObjects.Count)
+            return;
+        TransformableRegionObject instance = _regionObjects[_selectedRegionObjectIndex].Instance;
+        Vector2[] corners = RegionObjectCorners(instance);
+        Color outline = new("#FF2BD6");
+        for (int i = 0; i < corners.Length; i++)
+            DrawLine(corners[i], corners[(i + 1) % corners.Length], outline, 2f, true);
+        Vector2 scaleHandle = corners[2];
+        Vector2 rotateHandle = RegionObjectRotationHandle(instance);
+        DrawLine((corners[0] + corners[1]) * 0.5f, rotateHandle, outline, 1.5f, true);
+        DrawRect(HandleRect(scaleHandle), new Color("#FFF0A8"), true);
+        DrawCircle(rotateHandle, Mathf.Max(7f, TextUnitPixels * 0.85f), new Color("#5CB8A7"));
+    }
+
+    private void DrawAssessmentCandidate()
+    {
+        AnalysisRegion? candidate = CurrentAssessmentCandidate();
+        if (candidate is null)
+            return;
+        Rect2 bounds = new(candidate.Bounds.Position, candidate.Bounds.Size);
+        DrawRect(bounds.Grow(3f), new Color("#00E5FF", 0.12f), true);
+        DrawRect(bounds.Grow(3f), new Color("#00E5FF"), false, 2f);
+        DrawString(ThemeDB.FallbackFont, bounds.Position + new Vector2(0, -7f), $"REVIEW {candidate.Kind}", HorizontalAlignment.Left, 180f, 13, new Color("#00E5FF"));
+    }
+
+    private AnalysisRegion[] AssessmentCandidates()
+    {
+        if (_capturedPage is null)
+            return [];
+        return _capturedPage.Analysis.Regions
+            .Where(region => region.Kind is AnalysisRegionKind.Paragraph or AnalysisRegionKind.VisualElement or AnalysisRegionKind.BonusAnchor)
+            .OrderBy(region => region.Kind)
+            .ThenByDescending(region => region.Bounds.Size.X * region.Bounds.Size.Y)
+            .ToArray();
+    }
+
+    private AnalysisRegion? CurrentAssessmentCandidate()
+    {
+        AnalysisRegion[] candidates = AssessmentCandidates();
+        return _assessmentCandidateIndex >= 0 && _assessmentCandidateIndex < candidates.Length
+            ? candidates[_assessmentCandidateIndex]
+            : null;
+    }
+
+    private void PublishAssessmentCandidate(AnalysisRegion candidate)
+    {
+        WorldObjectSelectionObjectChanged?.Invoke(null);
+        WorldObjectSelectionChanged?.Invoke(
+            $"IMPORT REVIEW\n\nCandidate: {candidate.Kind}\nRegion: {candidate.Id}\nBounds: {candidate.Bounds.Position.X}, {candidate.Bounds.Position.Y}, {candidate.Bounds.Size.X} x {candidate.Bounds.Size.Y}\nConfidence: {candidate.Confidence:P0}\n\nCompare the cyan box with your own reading of the screen, then mark Accurate or Reject. Corrections and manual missed-region boxes are the next assessment controls.\n\n{AssessmentSummary}");
+    }
+
+    private bool TryBeginRegionObjectDrag(Vector2 position)
+    {
+        for (int i = _regionObjects.Count - 1; i >= 0; i--)
+        {
+            TransformableRegionObject instance = _regionObjects[i].Instance;
+            if (HandleRect(RegionObjectRotationHandle(instance)).HasPoint(position))
+            {
+                SelectRegionObject(i, 2);
+                return true;
+            }
+            if (HandleRect(RegionObjectCorners(instance)[2]).HasPoint(position))
+            {
+                SelectRegionObject(i, 1);
+                return true;
+            }
+            Vector2 local = instance.Transform.AffineInverse() * position;
+            if (new Rect2(Vector2.Zero, instance.SourceBounds.Size).HasPoint(local))
+            {
+                _regionObjectDragOffset = position - instance.Position;
+                SelectRegionObject(i, 0);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void SelectRegionObject(int index, int dragMode)
+    {
+        _selectedRegionObjectIndex = index;
+        _selectedWorldObjectIndex = -1;
+        _regionObjectDragMode = dragMode;
+        PublishRegionObjectSelection();
+        QueueRedraw();
+    }
+
+    private void DragSelectedRegionObject(Vector2 position)
+    {
+        RegionObjectVisual visual = _regionObjects[_selectedRegionObjectIndex];
+        TransformableRegionObject instance = visual.Instance;
+        Vector2 center = instance.Position + instance.Pivot;
+        if (_regionObjectDragMode == 0)
+        {
+            instance = instance with { Position = position - _regionObjectDragOffset };
+        }
+        else if (_regionObjectDragMode == 1)
+        {
+            float baseRadius = Mathf.Max(8f, instance.Pivot.Length());
+            float scale = Mathf.Clamp(position.DistanceTo(center) / baseRadius, 0.25f, 4f);
+            instance = instance with { Scale = new Vector2(scale, scale) };
+        }
+        else if (_regionObjectDragMode == 2)
+        {
+            float degrees = Mathf.RadToDeg((position - center).Angle()) + 90f;
+            instance = instance with { RotationDegrees = Mathf.Snapped(degrees, 1f) };
+        }
+        _regionObjects[_selectedRegionObjectIndex] = visual with { Instance = instance };
+        WorldObjectChanged?.Invoke($"{instance.SourceKind} transform changed");
+        PublishRegionObjectSelection();
+        QueueRedraw();
+    }
+
+    private void PublishRegionObjectSelection()
+    {
+        if (_selectedRegionObjectIndex < 0 || _selectedRegionObjectIndex >= _regionObjects.Count)
+            return;
+        TransformableRegionObject instance = _regionObjects[_selectedRegionObjectIndex].Instance;
+        WorldObjectSelectionObjectChanged?.Invoke(null);
+        WorldObjectSelectionChanged?.Invoke(
+            $"{instance.SourceKind} clone object selected\n\n"
+            + $"Source region: {instance.SourceRegionId}\n"
+            + $"Position: {instance.Position.X:0}, {instance.Position.Y:0}\n"
+            + $"Scale: {instance.Scale.X:0.00}x\n"
+            + $"Rotation: {instance.RotationDegrees:0}°\n"
+            + $"Collision plan: {instance.CollisionMode}\n\n"
+            + "Drag the block to move it. Drag the yellow corner to scale uniformly. Drag the green circular handle to rotate.");
+    }
+
+    private static Vector2[] RegionObjectCorners(TransformableRegionObject instance)
+    {
+        Vector2 size = instance.SourceBounds.Size;
+        return
+        [
+            instance.Transform * Vector2.Zero,
+            instance.Transform * new Vector2(size.X, 0),
+            instance.Transform * size,
+            instance.Transform * new Vector2(0, size.Y)
+        ];
+    }
+
+    private static Vector2 RegionObjectRotationHandle(TransformableRegionObject instance)
+    {
+        Vector2 local = new(instance.SourceBounds.Size.X * 0.5f, -28f / Mathf.Max(0.25f, instance.Scale.Y));
+        return instance.Transform * local;
     }
 
     private void DrawPlayerShots()
@@ -1280,18 +1605,22 @@ public partial class PlayfieldSurface : Control
         Rect2 imageRect = GetCapturedPageDrawRect(frame);
         Vector2 sourceSize = new(frame.PixelSize.X, frame.PixelSize.Y);
         float scale = imageRect.Size.X / sourceSize.X;
-        Rect2[] mapped = new Rect2[frame.TextPlatforms.Length];
+        List<Rect2> mapped = [];
+        IReadOnlyList<AnalysisRegion> platforms = frame.Analysis.OfKind(AnalysisRegionKind.Platform);
 
-        for (int i = 0; i < frame.TextPlatforms.Length; i++)
+        for (int i = 0; i < platforms.Count; i++)
         {
-            Rect2 source = frame.TextPlatforms[i];
-            mapped[i] = new Rect2(
+            AnalysisRegion platform = platforms[i];
+            if (platform.MemberIds.Length > 0 && !platform.MemberIds.Any(frame.RegionState.IsActive))
+                continue;
+            Rect2 source = new(platform.Bounds.Position, platform.Bounds.Size);
+            mapped.Add(new Rect2(
                 imageRect.Position + source.Position * scale,
                 new Vector2(source.Size.X * scale, Mathf.Max(2f, TextUnitPixels * 0.7f))
-            );
+            ));
         }
 
-        return mapped;
+        return mapped.ToArray();
     }
 
     private Rect2[] GetCapturedTextBricks(CapturedPageFrame frame)
@@ -1318,6 +1647,27 @@ public partial class PlayfieldSurface : Control
             ));
         }
 
+        return mapped.ToArray();
+    }
+
+    private Rect2[] GetCapturedAnalysisRects(CapturedPageFrame frame, AnalysisRegionKind kind, bool activeOnly)
+    {
+        Rect2 imageRect = GetCapturedPageDrawRect(frame);
+        float scale = imageRect.Size.X / Math.Max(1f, frame.PixelSize.X);
+        List<Rect2> mapped = [];
+        foreach (AnalysisRegion region in frame.Analysis.OfKind(kind))
+        {
+            bool active = region.Kind == AnalysisRegionKind.Glyph
+                ? frame.RegionState.IsActive(region.Id)
+                : region.MemberIds.Length == 0
+                    ? HasCurrentInkInRegion(frame, new Rect2(region.Bounds.Position, region.Bounds.Size).Grow(1f))
+                    : region.MemberIds.Any(frame.RegionState.IsActive);
+            if (activeOnly && !active)
+                continue;
+            mapped.Add(new Rect2(
+                imageRect.Position + new Vector2(region.Bounds.Position.X, region.Bounds.Position.Y) * scale,
+                new Vector2(region.Bounds.Size.X, region.Bounds.Size.Y) * scale));
+        }
         return mapped.ToArray();
     }
 
@@ -2106,4 +2456,6 @@ public partial class PlayfieldSurface : Control
     {
         return new Color(color.R, color.G, color.B, alpha);
     }
+
+    private sealed record RegionObjectVisual(TransformableRegionObject Instance, Texture2D Texture);
 }

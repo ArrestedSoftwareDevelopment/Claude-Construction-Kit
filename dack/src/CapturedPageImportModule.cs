@@ -11,6 +11,9 @@ public sealed record CapturedPageFrame(
     Image OriginalImage,
     Vector2I PixelSize,
     string SourceName,
+    SnapshotBaseline Baseline,
+    AnalysisRevision Analysis,
+    RegionRuntimeState RegionState,
     Rect2[] TextPlatforms,
     Rect2[] TextBricks,
     Rect2[] TextWords,
@@ -64,19 +67,34 @@ public static class CapturedPageImportModule
             );
             clone.Convert(Image.Format.Rgba8);
 
-            Rect2[] platforms = DetectTextPlatforms(original);
-            Rect2[] bricks = DetectTextBricks(original);
-            Rect2[] words = DetectTextWords(original);
-            Rect2[] lines = DetectTextLines(original);
-            Rect2[] bonusAnchors = DetectBonusAnchors(original);
-            PlayfieldProfile profile = PlayfieldProfiler.Analyze(original, platforms, bricks, words, lines, bonusAnchors);
+            string sourceName = Path.GetFileName(filePath);
+            SnapshotBaseline baseline = SnapshotBaseline.Admit(original, sourceName);
+            IntakeRecipe recipe = IntakeRecipe.Empty(baseline.Id);
+            AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, original, recipe);
+            Rect2[] platforms = Rectangles(analysis, AnalysisRegionKind.Platform);
+            Rect2[] bricks = Rectangles(analysis, AnalysisRegionKind.Glyph);
+            Rect2[] words = Rectangles(analysis, AnalysisRegionKind.Word);
+            Rect2[] lines = Rectangles(analysis, AnalysisRegionKind.Line);
+            Rect2[] bonusAnchors = Rectangles(analysis, AnalysisRegionKind.BonusAnchor);
+            PlayfieldProfile profile = PlayfieldProfiler.Analyze(
+                original,
+                platforms,
+                bricks,
+                words,
+                lines,
+                bonusAnchors,
+                analysis.OfKind(AnalysisRegionKind.Paragraph).Count,
+                analysis.OfKind(AnalysisRegionKind.VisualElement).Count);
 
             return new CapturedPageFrame(
                 ImageTexture.CreateFromImage(clone),
                 clone,
                 original,
                 new Vector2I(clone.GetWidth(), clone.GetHeight()),
-                Path.GetFileName(filePath),
+                sourceName,
+                baseline,
+                analysis,
+                new RegionRuntimeState(),
                 platforms,
                 bricks,
                 words,
@@ -87,6 +105,15 @@ public static class CapturedPageImportModule
         }
 
         return null;
+    }
+
+    private static Rect2[] Rectangles(AnalysisRevision analysis, AnalysisRegionKind kind)
+    {
+        IReadOnlyList<AnalysisRegion> regions = analysis.OfKind(kind);
+        Rect2[] rectangles = new Rect2[regions.Count];
+        for (int i = 0; i < regions.Count; i++)
+            rectangles[i] = new Rect2(regions[i].Bounds.Position, regions[i].Bounds.Size);
+        return rectangles;
     }
 
     private static Rect2[] DetectTextPlatforms(Image image)

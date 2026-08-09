@@ -14,7 +14,7 @@ public partial class CardShelf : VBoxContainer
     private readonly List<CardDefinition> _definitions;
     private readonly OptionButton _categoryPicker = new();
     private readonly LineEdit _search = new();
-    private readonly VBoxContainer _cards = new();
+    private readonly HFlowContainer _cards = new();
     private readonly HashSet<string> _favorites = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _recent = [];
     private int _forkSequence;
@@ -43,12 +43,13 @@ public partial class CardShelf : VBoxContainer
 
         _search.PlaceholderText = "Search cards";
         _search.ClearButtonEnabled = true;
-        _search.CustomMinimumSize = new Vector2(150, 34);
-        _search.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _search.CustomMinimumSize = new Vector2(220, 34);
+        _search.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
         filters.AddChild(_search);
 
         _cards.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _cards.AddThemeConstantOverride("separation", 7);
+        _cards.AddThemeConstantOverride("h_separation", 12);
+        _cards.AddThemeConstantOverride("v_separation", 12);
         AddChild(_cards);
 
         _categoryPicker.ItemSelected += _ => RefreshCards();

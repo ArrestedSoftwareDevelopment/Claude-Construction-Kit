@@ -20,6 +20,9 @@ These files are local development fixtures. They are not automatically public-bu
 | `Gantt Chart.png` | Excel window with ribbon, project table, month/day grid, colored bars, legend, headings, and large blank margins | Rectangular/grid discovery, chart bars, table headers, UI chrome, color-role classification, empty-space scoring | Spreadsheet cells and timeline bands become candidate grid cells/routes; bars are colored objects; ribbon and worksheet remain separate layers |
 | `Spreadsheet Data.png` | Stylized loan calculator with merged colored headers, form rows, chart, legend, and a payment table | Merged-cell rectangles, anti-aliased colored text, chart/object bounds, table row/column inference | Header bands, form fields, chart, legend, and table are distinct regions; light text is discoverable without a true-black assumption |
 | `Raw Spreadsheet.png` | Mostly empty Excel worksheet with faint gridlines, toolbar, formula bar, and large blank cell area | Faint-line/grid detection, UI/icon discovery, empty-region classification, native coordinate mapping | Worksheet grid is available as an optional rectangular overlay; blank cells remain traversable/empty unless the creator promotes them |
+| `Office Game.png` | Sparse Word page with widely separated phrases inside full Word chrome | Light paragraph geometry, large whitespace, page-versus-app separation, phrase-level OCR priority | Seven sparse text rows remain discoverable without promoting the ribbon or page boundary into one text band; empty page regions remain available for placement |
+| `Screenshot 2026-08-08 104411.png` | Dark web application with white and gray type, icons, pills, thumbnails, cards, and gradients | Dark-background estimation, light/gray text, icon and pillbox discovery, nested media cards | Light and muted gray labels remain text candidates; thumbnails/cards/pills are object candidates; the black lower field remains background rather than erased content |
+| `Screenshot 2026-08-08 104547.png` | Alternate state of the same dark web application | Cross-state geometry comparison, changed media, stable controls, dark-mode regression | Stable controls retain matchable geometry while changed headings, art, tags, and list items become a refresh diff rather than corrupting the prior Snapshot |
 | `Dragon1.txt` | Large fixed-width ASCII/ANSI-style dragon art | Text-grid parsing, glyph occupancy, monospaced cell size, opaque underlay rendering | Preserve rows/columns and whitespace; allow glyphs to become walls, terrain, or decorative underlay without OCR |
 | `DragonBallzLogo.txt` | Compact fixed-width ASCII logo | Small text-grid parsing, connected glyph groups, title/logo classification | Treat as a glyph block/logo object with cell bounds; do not confuse it with a paragraph or a sequence of gameplay letters |
 | `KingDiamongANSIFile.ANS` | Classic ANSI art: ESC/CSI color and cursor controls, extended IBM-PC glyph bytes, CRLF rows, and a `SAUCE00` metadata record | ANSI parser, CP437/extended-glyph decoding, 132-column layout, color-state tracking, cursor movement, SAUCE metadata, opaque underlay rendering | Preserve control-driven colors and cell positions; expose the art as a fixed terminal canvas/backglass layer while retaining optional per-cell inspection; never treat escape sequences as gameplay text |
@@ -108,9 +111,36 @@ For each fixture, store a small reviewable golden record rather than a full pixe
 
 Golden records should be versioned by analysis algorithm. A detector improvement may change a result, but it must produce an explicit golden-record update and a visible before/after review.
 
+### Executable RAD audit
+
+The Godot RAD now includes a read-only developer audit using the production `SnapshotAnalyzer`. Run the project with the user argument `--audit-snapshot-fixtures`; it inventories every PNG in this directory and reports native dimensions, glyph/word/line/anchor counts, foreground coverage, wall time, and coarse anomaly flags. The switch is dormant during ordinary startup and never packages the raw fixture vault.
+
+The first `snapshot-regions-1` run on 2026-08-09 exposed and then prevented a severe grouping regression: spreadsheet grids, window borders, and panels had joined otherwise unrelated rows into page-height foreground bands, leaving all eight fixtures with zero text regions. Text grouping now begins from bounded connected components, so long grids/rules remain structural evidence without swallowing nearby type.
+
+Current smoke baseline after that correction:
+
+| Fixture | Glyph runs | Word runs | Lines | Paragraphs | Major visuals | Object/bonus candidates | Analysis time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Codex.png` | 46 | 55 | 14 | 6 | 3 | 89 | 1.21 s |
+| `Desktop.png` | 0 | 1 | 1 | 1 | 10 | 18 | 1.16 s |
+| `Gantt Chart.png` | 160 | 167 | 35 | 6 | 14 | 27 | 1.16 s |
+| `Office Game.png` | 30 | 34 | 7 | 4 | 7 | 31 | 1.13 s |
+| `Raw Spreadsheet.png` | 33 | 28 | 7 | 4 | 8 | 38 | 1.14 s |
+| `Screenshot 2026-08-08 104411.png` | 40 | 42 | 9 | 5 | 16 | 27 | 0.98 s |
+| `Screenshot 2026-08-08 104547.png` | 39 | 40 | 11 | 4 | 20 | 91 | 1.00 s |
+| `Spreadsheet Data.png` | 60 | 80 | 15 | 3 | 1 | 32 | 0.49 s |
+
+These counts are smoke observations, not accuracy targets. In particular, `Desktop.png` is expected to favor icon/object geometry instead of manufacturing paragraph terrain, and the dark-web fixtures still need reviewed crop masks before their gray-label recall can be called acceptable. The suite-wide cold run was 8.33 seconds on the development machine; per-fixture timing must move to background jobs/caching before live intake ships.
+
 ### Measurement policy
 
 Counts are diagnostic, not sufficient acceptance evidence. Each golden fixture records per-class precision/recall, median and p95 edge-coordinate error, false-positive/false-negative examples, background-label error, and the creator corrections needed to make the level usable. Fixed-width ASCII/ANSI fixtures require exact row/column/cell reproduction. Synthetic clean glyph and rectangle crops should initially hold a one-pixel median/two-pixel p95 boundary guardrail and byte-identical native-pixel round trip; complex real screenshots establish reviewed class-specific baselines before a regression threshold is locked. Collision and erasure must resolve to the exact same active-mask hash regardless of detector score.
+
+### Creator agreement review
+
+Understand mode now provides the first human-reference loop for major regions. **Next Candidate** steps through detected paragraphs, major visuals, and bonus/object candidates and draws the exact native-coordinate bounds in cyan. The creator marks the candidate **Accurate** or **Reject**, then saves `analysis-assessment-latest.json`. Each decision and summary is bound to the Snapshot ID, Analysis revision ID, detector version, stable region ID, detected kind/bounds, verdict, and assessment time.
+
+This first pass measures reviewed-region agreement, not full precision/recall: it lacks reclassification, boundary adjustment, manual boxes for missed regions, stratified sampling, and a blind holdout set. Those controls are required before the score can be called importer accuracy. Rejected regions expose false positives; manually boxed missed regions will expose false negatives; adjusted/reclassified regions will measure boundary and class error. Assessments are creator-authored level-development evidence and must never be uploaded or treated as training consent implicitly.
 
 Performance budgets live in the Optimization Plan and are measured separately at cold start, warm cache, and one-region re-analysis. A faster detector does not pass by dropping hard regions, and a more accurate detector does not pass by blocking the editor. Every run records fixture hash, algorithm/configuration version, baseline hardware/profile, wall time, allocations, peak working set, cache hits, jobs canceled as stale, and dirty upload area.
 

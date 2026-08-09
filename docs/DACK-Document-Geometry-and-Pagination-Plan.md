@@ -1,6 +1,6 @@
 # DACK Document Geometry and Pagination Plan
 
-- **Status:** Planned design contract
+- **Status:** Design contract; analysis identity and transform-instance foundation implemented, rendering/editor workflow planned
 - **Scope:** document-native transforms, attached gameplay geometry, and multi-page level flow
 - **Related:** [DACK Live Capture and Understanding Plan](DACK-Live-Capture-and-Understanding-Plan.md), [DACK Level Snapshot and Package Format](DACK-Level-Snapshot-Format.md), [DACK GUI Architecture](DACK-GUI-Architecture.md)
 
@@ -21,6 +21,14 @@ The source and Snapshot Baseline are always read-only. Authored transforms and a
 5. **Attachments inherit deliberately.** A ladder, checkpoint, conveyor, spawn rail, or goal may follow a block transform, remain in world space, or be detached. The Inspector must show which choice is active.
 
 ## Rotatable document blocks
+
+### RAD implementation checkpoint — 2026-08-09
+
+`snapshot-regions-1` now groups compatible analyzed lines into stable `Paragraph` regions and promotes sufficiently large colored/UI components to `VisualElement` regions. `TransformableRegionObject` provides the first placed-instance contract: a new instance ID, stable source-region link, native source bounds, position, scale, arbitrary rotation, pivot, opacity, collision mode, source-pixel preservation flag, and attachment policy. Paragraphs, line bands, visual elements, UI objects, and bonus anchors are eligible candidates.
+
+The first editor slice is now executable in Understand mode. **Promote Largest Paragraph** and **Promote Largest Visual Element** create clone-bound instances, cover their source location in the presentation layer with the analyzed regional background, redraw the native crop through the instance transform, and show an oriented box with direct manipulation: body drag for translation, yellow corner for uniform scale, and green pivot arm for arbitrary rotation. Hit testing uses the inverse transform. Clearing these region objects restores the ordinary untransformed presentation because neither the original source, Snapshot Baseline, nor immutable Analysis was edited.
+
+This remains a visual/editor proof rather than the completed region-object runtime. Save/Load, Undo/Redo commands, transformed collision/erasure, non-destructive background inpainting beyond the coarse regional field, attachment handles, correction-aware crop refresh, and multiple selectable candidate cards remain next steps. Until transformed collision lands, these objects should be evaluated as authoring/presentation objects rather than production terrain.
 
 ### Authoring unit
 
