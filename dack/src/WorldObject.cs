@@ -118,6 +118,35 @@ public sealed record WorldObject(
         return left < max && right > min;
     }
 
+    public bool TouchesActorFeet(Rect2 actorBounds, float unit, float elapsed = 0f)
+    {
+        Vector2 start = ResolvePoint(Start, unit, elapsed);
+        Vector2 end = ResolvePoint(End, unit, elapsed);
+        float lineLeft = Mathf.Min(start.X, end.X);
+        float lineRight = Mathf.Max(start.X, end.X);
+        float overlapLeft = Mathf.Max(actorBounds.Position.X, lineLeft);
+        float overlapRight = Mathf.Min(actorBounds.End.X, lineRight);
+        if (overlapRight < overlapLeft)
+            return false;
+
+        // Physics influence belongs to a narrow band at the actor's feet, not
+        // to the line's axis-aligned bounding rectangle. Keep this tolerance
+        // tied to the rendered thickness but bounded below a text row.
+        float contactTolerance = Mathf.Clamp(unit * ThicknessUnits * 0.42f, 2.5f, Mathf.Max(3.5f, unit * 0.65f));
+        float footY = actorBounds.End.Y;
+        float[] samples = overlapRight - overlapLeft < 1f
+            ? [(overlapLeft + overlapRight) * 0.5f]
+            : [overlapLeft, (overlapLeft + overlapRight) * 0.5f, overlapRight];
+
+        foreach (float sampleX in samples)
+        {
+            if (Mathf.Abs(footY - SurfaceYAt(sampleX, unit, elapsed)) <= contactTolerance)
+                return true;
+        }
+
+        return false;
+    }
+
     public Vector2 Direction(float unit, float elapsed = 0f)
     {
         Vector2 start = ResolvePoint(Start, unit, elapsed);

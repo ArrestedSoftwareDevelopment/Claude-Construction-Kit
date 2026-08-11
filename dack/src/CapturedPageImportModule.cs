@@ -41,72 +41,71 @@ public static class CapturedPageImportModule
     {
         foreach (string resourcePath in CandidatePaths)
         {
-            string filePath = ProjectSettings.GlobalizePath(resourcePath);
-            if (!File.Exists(filePath))
-                continue;
-
-            Image source = Image.LoadFromFile(filePath);
-            if (source.IsEmpty())
-                continue;
-
-            Image original = Image.CreateFromData(
-                source.GetWidth(),
-                source.GetHeight(),
-                false,
-                source.GetFormat(),
-                source.GetData()
-            );
-            original.Convert(Image.Format.Rgba8);
-
-            Image clone = Image.CreateFromData(
-                original.GetWidth(),
-                original.GetHeight(),
-                false,
-                original.GetFormat(),
-                original.GetData()
-            );
-            clone.Convert(Image.Format.Rgba8);
-
-            string sourceName = Path.GetFileName(filePath);
-            SnapshotBaseline baseline = SnapshotBaseline.Admit(original, sourceName);
-            IntakeRecipe recipe = IntakeRecipeStore.TryLoad(baseline.Id, baseline.PixelSize, out IntakeRecipe storedRecipe)
-                ? storedRecipe
-                : IntakeRecipe.Empty(baseline.Id);
-            AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, original, recipe);
-            Rect2[] platforms = Rectangles(analysis, AnalysisRegionKind.Platform);
-            Rect2[] bricks = Rectangles(analysis, AnalysisRegionKind.Glyph);
-            Rect2[] words = Rectangles(analysis, AnalysisRegionKind.Word);
-            Rect2[] lines = Rectangles(analysis, AnalysisRegionKind.Line);
-            Rect2[] bonusAnchors = Rectangles(analysis, AnalysisRegionKind.BonusAnchor);
-            PlayfieldProfile profile = PlayfieldProfiler.Analyze(
-                original,
-                platforms,
-                bricks,
-                words,
-                lines,
-                bonusAnchors,
-                analysis.OfKind(AnalysisRegionKind.Paragraph).Count,
-                analysis.OfKind(AnalysisRegionKind.VisualElement).Count);
-
-            return new CapturedPageFrame(
-                ImageTexture.CreateFromImage(clone),
-                clone,
-                original,
-                new Vector2I(clone.GetWidth(), clone.GetHeight()),
-                sourceName,
-                baseline,
-                analysis,
-                new RegionRuntimeState(),
-                platforms,
-                bricks,
-                words,
-                lines,
-                bonusAnchors,
-                profile
-            );
+            CapturedPageFrame? loaded = TryLoadResource(resourcePath);
+            if (loaded is not null)
+                return loaded;
         }
 
         return null;
+    }
+
+    public static CapturedPageFrame? TryLoadResource(string resourcePath)
+    {
+        string filePath = ProjectSettings.GlobalizePath(resourcePath);
+        if (!File.Exists(filePath))
+            return null;
+
+        Image source = Image.LoadFromFile(filePath);
+        if (source.IsEmpty())
+            return null;
+
+        Image original = Image.CreateFromData(
+            source.GetWidth(),
+            source.GetHeight(),
+            false,
+            source.GetFormat(),
+            source.GetData()
+        );
+        original.Convert(Image.Format.Rgba8);
+
+        Image clone = CopyImage(original);
+        string sourceName = Path.GetFileName(filePath);
+        SnapshotBaseline baseline = SnapshotBaseline.Admit(original, sourceName);
+        IntakeRecipe recipe = IntakeRecipeStore.TryLoad(baseline.Id, baseline.PixelSize, out IntakeRecipe storedRecipe)
+            ? storedRecipe
+            : IntakeRecipe.Empty(baseline.Id);
+        AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, original, recipe);
+        Rect2[] platforms = Rectangles(analysis, AnalysisRegionKind.Platform);
+        Rect2[] bricks = Rectangles(analysis, AnalysisRegionKind.Glyph);
+        Rect2[] words = Rectangles(analysis, AnalysisRegionKind.Word);
+        Rect2[] lines = Rectangles(analysis, AnalysisRegionKind.Line);
+        Rect2[] bonusAnchors = Rectangles(analysis, AnalysisRegionKind.BonusAnchor);
+        PlayfieldProfile profile = PlayfieldProfiler.Analyze(
+            original,
+            platforms,
+            bricks,
+            words,
+            lines,
+            bonusAnchors,
+            analysis.OfKind(AnalysisRegionKind.Paragraph).Count,
+            analysis.OfKind(AnalysisRegionKind.VisualElement).Count);
+
+        return new CapturedPageFrame(
+            ImageTexture.CreateFromImage(clone),
+            clone,
+            original,
+            new Vector2I(clone.GetWidth(), clone.GetHeight()),
+            sourceName,
+            baseline,
+            analysis,
+            new RegionRuntimeState(),
+            platforms,
+            bricks,
+            words,
+            lines,
+            bonusAnchors,
+            profile
+        );
     }
 
     public static CapturedPageFrame Reanalyze(CapturedPageFrame current, IntakeRecipe recipe)

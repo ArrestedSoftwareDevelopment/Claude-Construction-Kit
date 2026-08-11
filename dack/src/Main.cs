@@ -2037,6 +2037,10 @@ public partial class Main : Control
         };
         text.AddChild(ButtonRow(textTerrain, textCrawl));
         text.AddChild(textDestruction);
+        Button officeFixture = Button("Load Office Platformer Test");
+        officeFixture.TooltipText = "Load the tiered Office Game document without overwriting the Brickbat fixture.";
+        officeFixture.Pressed += LoadOfficePlatformerFixture;
+        text.AddChild(officeFixture);
         shell.AddSection("Text & Source", "terrain, crawl, destruction", text);
 
         VBoxContainer rules = FamilySectionBody();
@@ -2082,6 +2086,28 @@ public partial class Main : Control
         shell.AddSection("Understand & Test", "overlays and diagnostics", understand);
 
         return panel;
+    }
+
+    private void LoadOfficePlatformerFixture()
+    {
+        const string officeFixturePath = "res://../raw base assets/Test Screenshots and Text files/Office Game.png";
+        if (!_playfield.TryLoadCapturedPage(officeFixturePath))
+        {
+            _inspectorText.Text = "The Office Game platformer fixture could not be loaded from the local test-vault path.";
+            return;
+        }
+
+        _textTerrainEnabled = true;
+        _playfield.TextCrawlEnabled = true;
+        _brickbatOverlay.ResetGame();
+        _pinballOverlay.ResetGame();
+        SetPlatformerMode(PlatformerMode.Vertical);
+        SetPlaysetMode(PlaysetMode.Platformer);
+        RefreshPlayfieldProfile();
+        SnapPlayerToStart();
+        MarkSessionDirty("Platformer source changed to Office Game fixture");
+        _inspectorText.Text = "Office Game loaded as the active vertical Platformer Snapshot.\n\n"
+            + "Its separated word tiers are native text platforms. Add ladders between Entry Level, Work Horse, Money Maker, Upper Middle Management, and The Boardroom. Existing placed parts are retained; use Clear Placed Parts if you want a blank construction pass.";
     }
 
     private Control BuildBrickbatPanel()
@@ -3414,7 +3440,7 @@ public partial class Main : Control
         inspector.AddChild(CockpitNote("Thickness / collision pad"));
         inspector.AddChild(_thicknessSlider);
 
-        _rangeSlider = AttributeSlider(0, 16, 5, 0.5);
+        _rangeSlider = AttributeSlider(0, 80, 5, 0.5);
         _rangeSlider.ValueChanged += value =>
         {
             if (_updatingAttributeControls)
@@ -7632,7 +7658,7 @@ public partial class Main : Control
             _thicknessSlider.Step = 0.1;
             _thicknessSlider.Value = 0.8;
             _rangeSlider.MinValue = 0;
-            _rangeSlider.MaxValue = 16;
+            _rangeSlider.MaxValue = 80;
             _rangeSlider.Step = 0.5;
             _rangeSlider.Value = 5;
             _opacitySlider.Value = 1;
@@ -7658,7 +7684,7 @@ public partial class Main : Control
         _thicknessSlider.Step = isEnemySpawn ? 1 : 0.1;
         _rangeSlider.Editable = selected.Kind == WorldObjectKind.Elevator || isEnemySpawn;
         _rangeSlider.MinValue = isEnemySpawn ? 1 : 0;
-        _rangeSlider.MaxValue = isEnemySpawn ? 10 : 16;
+        _rangeSlider.MaxValue = isEnemySpawn ? 10 : 80;
         _rangeSlider.Step = isEnemySpawn ? 1 : 0.5;
         _opacitySlider.Editable = true;
         _tintPicker.Disabled = false;

@@ -94,6 +94,24 @@ public partial class PlayfieldSurface : Control
         }
     }
 
+    public bool TryLoadCapturedPage(string resourcePath)
+    {
+        CapturedPageFrame? loaded = CapturedPageImportModule.TryLoadResource(resourcePath);
+        if (loaded is null)
+            return false;
+
+        _capturedPage = loaded;
+        _assessment = new AnalysisAssessmentSession(loaded.Baseline.Id, loaded.Analysis.Id, loaded.Analysis.AlgorithmVersion);
+        _assessmentCandidateIndex = -1;
+        _regionObjects.Clear();
+        _selectedRegionObjectIndex = -1;
+        _regionObjectDragMode = -1;
+        Ocr.ResetRegions();
+        SeedStructuredOcrLabels(loaded);
+        QueueRedraw();
+        return true;
+    }
+
     public override void _Ready()
     {
         if (SnapshotFixtureAudit.IsRequested())
@@ -1045,7 +1063,7 @@ public partial class PlayfieldSurface : Control
     {
         foreach (WorldObject ramp in ObjectsOfKind(WorldObjectKind.Ramp))
         {
-            if (ramp.Bounds(TextUnitPixels, ElapsedSeconds).Intersects(actorBounds, true))
+            if (ramp.TouchesActorFeet(actorBounds, TextUnitPixels, ElapsedSeconds))
                 return true;
         }
 
@@ -1056,7 +1074,7 @@ public partial class PlayfieldSurface : Control
     {
         foreach (WorldObject slide in ObjectsOfKind(WorldObjectKind.Slide))
         {
-            if (slide.Bounds(TextUnitPixels, ElapsedSeconds).Intersects(actorBounds, true))
+            if (slide.TouchesActorFeet(actorBounds, TextUnitPixels, ElapsedSeconds))
             {
                 float speed = Mathf.Abs(slide.SpeedUnits) > 0.001f ? Mathf.Abs(slide.SpeedUnits) : 7f;
                 return slide.DownhillDirection(TextUnitPixels, ElapsedSeconds) * speed * TextUnitPixels;
@@ -1070,7 +1088,7 @@ public partial class PlayfieldSurface : Control
     {
         foreach (WorldObject conveyor in GetConveyors())
         {
-            if (conveyor.Bounds(TextUnitPixels, ElapsedSeconds).Intersects(actorBounds, true))
+            if (conveyor.TouchesActorFeet(actorBounds, TextUnitPixels, ElapsedSeconds))
                 return conveyor.MotionDirection(TextUnitPixels, ElapsedSeconds) * Mathf.Abs(conveyor.SpeedUnits) * TextUnitPixels;
         }
 
@@ -1163,7 +1181,7 @@ public partial class PlayfieldSurface : Control
     {
         UpdateSelected(selected => selected.Kind switch
         {
-            WorldObjectKind.Elevator => selected with { RangeUnits = Mathf.Clamp(rangeUnits, 0f, 16f) },
+            WorldObjectKind.Elevator => selected with { RangeUnits = Mathf.Clamp(rangeUnits, 0f, 80f) },
             WorldObjectKind.EnemySpawnPoint => selected with { RangeUnits = Mathf.Clamp(Mathf.Round(rangeUnits), 1f, 10f) },
             _ => selected
         });
@@ -1661,6 +1679,20 @@ public partial class PlayfieldSurface : Control
         for (int i = _placedWorldObjects.Count - 1; i >= 0; i--)
         {
             WorldObject worldObject = _placedWorldObjects[i];
+            if (worldObject.Kind == WorldObjectKind.Elevator)
+            {
+                (Vector2 rangeTop, Vector2 rangeBottom) = ElevatorRangeHandles(worldObject);
+                if (HandleRect(rangeTop).HasPoint(position) || HandleRect(rangeBottom).HasPoint(position))
+                {
+                    _selectedWorldObjectIndex = i;
+                    _draggedHandle = 3;
+                    PublishWorldObjectSelection();
+                    QueueRedraw();
+                    ManipulationStarted?.Invoke();
+                    return true;
+                }
+            }
+
             if (HandleRect(worldObject.Start).HasPoint(position))
             {
                 _selectedWorldObjectIndex = i;
@@ -1706,9 +1738,16 @@ public partial class PlayfieldSurface : Control
         for (int i = _placedWorldObjects.Count - 1; i >= 0; i--)
         {
             WorldObject worldObject = _placedWorldObjects[i];
+            bool rangeHandleHit = false;
+            if (worldObject.Kind == WorldObjectKind.Elevator)
+            {
+                (Vector2 rangeTop, Vector2 rangeBottom) = ElevatorRangeHandles(worldObject);
+                rangeHandleHit = HandleRect(rangeTop).HasPoint(position) || HandleRect(rangeBottom).HasPoint(position);
+            }
             if (!WorldObjectBodyHitTest(worldObject, position)
                 && !HandleRect(worldObject.Start).HasPoint(position)
-                && !HandleRect(worldObject.End).HasPoint(position))
+                && !HandleRect(worldObject.End).HasPoint(position)
+                && !rangeHandleHit)
                 continue;
 
             _selectedWorldObjectIndex = i;
@@ -1776,7 +1815,12 @@ public partial class PlayfieldSurface : Control
 
         WorldObject selected = _placedWorldObjects[_selectedWorldObjectIndex];
         Vector2 snapped = SnapToPlayBounds(position);
-        if (selected.Kind == WorldObjectKind.Ladder)
+        if (selected.Kind == WorldObjectKind.Elevator && _draggedHandle == 3)
+        {
+            float rangeUnits = Mathf.Abs(snapped.Y - selected.Center.Y) / Mathf.Max(1f, TextUnitPixels);
+            selected = selected with { RangeUnits = Mathf.Clamp(rangeUnits, 0f, 80f) };
+        }
+        else if (selected.Kind == WorldObjectKind.Ladder)
         {
             float x = selected.Center.X;
             selected = _draggedHandle == 0
@@ -1837,6 +1881,12 @@ public partial class PlayfieldSurface : Control
     {
         float radius = Mathf.Max(7f, TextUnitPixels * 0.9f);
         return new Rect2(point - new Vector2(radius, radius), new Vector2(radius * 2f, radius * 2f));
+    }
+
+    private (Vector2 Top, Vector2 Bottom) ElevatorRangeHandles(WorldObject elevator)
+    {
+        Vector2 range = elevator.ElevatorRangeVector(TextUnitPixels);
+        return (elevator.Center - range, elevator.Center + range);
     }
 
     private void PublishWorldObjectSelection()
@@ -2696,6 +2746,12 @@ public partial class PlayfieldSurface : Control
         DrawMoveGrip(selected.Center);
         DrawHandle(start, "A");
         DrawHandle(end, "B");
+        if (selected.Kind == WorldObjectKind.Elevator)
+        {
+            (Vector2 rangeTop, Vector2 rangeBottom) = ElevatorRangeHandles(selected);
+            DrawHandle(rangeTop, "R");
+            DrawHandle(rangeBottom, "R");
+        }
     }
 
     private void DrawMoveGrip(Vector2 point)
