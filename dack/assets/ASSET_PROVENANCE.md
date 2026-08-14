@@ -2,7 +2,7 @@
 
 > Document status: Active asset-governance record
 >
-> Last reviewed: 2026-08-03
+> Last reviewed: 2026-08-13
 >
 > Release posture: Development-only until the public-release gate passes
 >
@@ -30,6 +30,33 @@ then to `PUBLIC-BUILD`, then, where appropriate, to `HUB-EXPORT`. A later
 license correction can demote an asset immediately. Generated Godot `.import`
 files and importer caches inherit the tier of their source asset.
 
+## Asset capability policy
+
+Shipping eligibility is not a single boolean. Every admitted source must carry
+separate capabilities so the interface cannot accidentally turn game-use
+permission into asset redistribution:
+
+| Capability | Meaning |
+| --- | --- |
+| `renderInApp` | DACK may render the asset as a functional part of the editor/player application. |
+| `configureInstance` | A creator may change gameplay properties, behaviors, placement, scale, direction, opacity, or other non-source instance data. |
+| `modifyPixels` | DACK may recolor, redraw, crop, slice, or otherwise create modified art. This is disabled when modification is not granted. |
+| `editAnimationMetadata` | DACK may expose functional previews and edit labels, endpoints, frame sequences, timing/loop flags, and events without emitting artwork. |
+| `editPixels` | DACK may expose pixel-editing tools for the source/derived art. This is distinct from internal modification permission and from art export. |
+| `referenceFromLevel` | A level may store a stable built-in asset ID without embedding the pixels. |
+| `includeInPublicApp` | The reviewed asset may be packaged as a functional part of DACK/DACK Player. |
+| `includeInPortableLevel` | The pixels may travel inside a creator's level/playset package. |
+| `includeInStandaloneExport` | The pixels may travel inside a creator-generated standalone game. |
+| `exportSourceOrDerivedArt` | DACK may emit loose sheets, frames, atlases, or materially reusable derivatives. |
+
+The default is false. `modifyPixels` never implies `exportSourceOrDerivedArt`;
+`includeInPublicApp` never implies `includeInPortableLevel`; animation-metadata
+editing never implies pixel editing or art export; and obfuscation is
+not treated as permission. For a game-use/no-asset-redistribution pack, the
+normal pattern is a built-in renderable actor, configurable instance data, and
+ID-only level references. DACK exposes no Save Sprite, frame extraction, raw
+shelf download, or automatic bundling for that actor.
+
 ## Current classification
 
 | Asset family | Current tier | Notes |
@@ -44,8 +71,17 @@ files and importer caches inherit the tier of their source asset.
 | Explosion Pack files copied into `project/effects/` | REPO/DEV-TEST | Local pack/license material exists, but exact creator, public source, license terms, admitted-file mapping, and attribution must be recorded. |
 | Knight transparent animation strips copied into `project/knight/` | REPO/DEV-TEST | Seven named strips are integrated as the `knight-player` card; purchase/source URL, creator, license terms, and required credit are not yet recorded. |
 | VerzatileDev Pinball pack | RAW-LOCAL | Useful for design and importer testing; no runtime subset has been promoted. |
-| Kenney UI Pack | RAW-LOCAL; PUBLIC-BUILD / HUB-EXPORT eligible after curated admission | Complete local pack and bundle copy carry CC0 1.0 records. Use the bundle copy as canonical because it adds ten atlas files; do not import both duplicates. |
+| Kenney UI Pack | Curated `third_party/kenney-ui` subset is PUBLIC-BUILD / HUB-EXPORT eligible; remainder RAW-LOCAL | Complete local pack and bundle copy carry CC0 1.0 records. Runtime manifest and license are retained with the admitted subset; do not import both duplicates. |
 | Kenney Game Assets All-in-One 3.6.0 | RAW-LOCAL; individual curated packs are PUBLIC-BUILD / HUB-EXPORT eligible after admission | Bundle and pack-local records state CC0 1.0. Never redistribute the complete purchased bundle; admit small files/pack slices with their license, source mapping, and voluntary Kenney credit. Audio is first priority; isometric/axonometric content is deferred. |
+| Purchased PixelInterface / PixelItem / PixelLevel / PixelMob sources | RAW-LOCAL; curated code/art subsets appear eligible after split-license admission | Local folders retain CC0 text. Current PixelInterface, PixelLevel, and PixelMob upstreams expose MIT code and CC0 art separately; PixelItem's upstream split still needs verification. Exclude bundled third-party networking/audio unless independently cleared. No runtime subset promoted. |
+| Godot Starter Assets by Niwl Games | RAW-LOCAL; curated subset appears PUBLIC-BUILD / HUB-EXPORT eligible after admission | Complete local CC0 text; current Godot 4.x first/third-person controllers and shaders. Reference priority only. |
+| RageTileMap | RAW-LOCAL / reference only | Unity/C# grid, pathfinding, FOV, minimap, and editor reference. No license found in the local copy or visible upstream root; never copy code/art into DACK without clarification. |
+| Rgsdev Space Shooter Pack | RAW-LOCAL / no public or hub export | Custom terms say public domain/commercial use but also prohibit redistribution even when modified. DACK shelves/packages create special redistribution risk; use only for local importer/design tests pending clarification. |
+| Elthen 2D Pixel Art Cat Sprites | RAW-LOCAL / local prototype only | Exact source and current Common Sense License 1.0 are identified. Game use/modification are permitted, but modified or unmodified redistribution is prohibited; blockchain/crypto/NFT/P2E/metaverse use and AI-training use are prohibited. Never commit the sheet or expose it through public shelves/hub packages. |
+| Mattz Art FREE Cat 2D Pixel Art | PUBLIC-BUILD built-in / HUB-EXPORT by built-in ID only | Exact local and public terms allow personal/commercial game-project use and modification, require the art to remain part of a project, prohibit resale/redistribution as a game asset, and prohibit NFT use. Seven reviewed strips are admitted as the renderable Desk Cat; never a loose/exportable shelf asset. |
+| ToffeeCraft Cat User Interface | PUBLIC-BUILD built-in / HUB-EXPORT by built-in ID only | Official terms permit personal/commercial project use and modification but prohibit standalone redistribution/resale. The free atlas is embedded only as the Desk Cat behavior-card skin and is not exposed as an exportable UI asset. |
+| PixelFood Windows build | RAW-LOCAL / reference only | Godot 3.3.4 EXE/PCK with no adjacent source/license evidence. Do not extract or package. |
+| Purchased root `Free.png` | RAW-LOCAL / orphan quarantine | No adjacent source/license binding; filename and visual similarity are not provenance. |
 | Unknown or incompletely documented packs | RAW-LOCAL | Design/reference use only. |
 
 This classification is the release authority. Phrases such as "cleared,"
@@ -64,8 +100,11 @@ A public build must fail closed unless all of the following are true:
 4. Each entry records creator, exact public or purchase source, license
    name/version, retained license text or durable link, admitted file list,
    transformations, and required attribution.
-5. Generated credits include every attribution-bearing dependency and survive
-   downstream level/game export.
+5. Generated credits include every known external creator represented in the
+   package, whether attribution is required, requested, or optional, and survive
+   downstream level/game export. Required wording remains distinguishable from
+   courtesy acknowledgement. The consolidated human list is
+   [`ASSET_CREDITS.md`](ASSET_CREDITS.md).
 6. `raw base assets/`, `quarantine/`, and all `REPO/DEV-TEST` assets are absent
    from the package and its generated caches.
 7. The packaged-file audit reports no unclassified files and is retained with
@@ -292,10 +331,12 @@ public packaging by the release allowlist.
 - Intended use: Cockpit and Sprite Studio buttons, compact card controls,
   checkboxes, arrows, sliders, close gadgets, selected/active states, and an
   optional arcade-display heading font.
-- Promotion plan: create a small allowlisted subset under
-  `third_party/kenney-ui-pack/`, retain a local license record, record every
-  copied file, and use Godot theme/style resources rather than loading the raw
-  vault or all variants at runtime. Do not admit both local copies.
+- Admitted runtime subset: `third_party/kenney-ui/`, with its exact file list
+  and interaction roles recorded in `MANIFEST.md` and its unmodified local
+  license retained as `LICENSE.txt`. The subset contains Grey/Double button
+  faces, compact Default checkbox/disclosure icons, plus Kenney Future Narrow.
+  `DackUiTheme` loads only this subset;
+  the raw vault and duplicate pack are never scanned at runtime.
 - Export decision: the CC0 license permits public-build and hub-export use once
   the admitted subset and transformations are recorded. Attribution is
   optional; DACK should still credit `Kenney UI Pack by Kenney (CC0 1.0)` in
@@ -327,6 +368,79 @@ public packaging by the release allowlist.
   package or hub-export the complete purchased bundle.
 - Detailed inventory, Sound Card contract, audition deck, and staged visual
   queue: `../../docs/DACK-Kenney-All-in-One-Intake.md`.
+
+### Urizen OneBit Tileset v2.0
+
+- Creator: vurmux and Urizen contributors.
+- Public source: <https://vurmux.itch.io/urizen-onebit-tileset>.
+- License: Creative Commons Zero 1.0 Universal (CC0 1.0).
+- Exact local source: `raw base assets/New/urizen_onebit_tileset__v2d0.png`.
+- SHA-256: `F5D927E5E9877A3C088BC488AA64D50F85CE09FD73DED3C1FD25AD715B3AC617`.
+- Verified geometry: 2679×651; 206×50 grid of 12×12 cells with `(1,1)` origin and `(1,1)` gaps; 5,751 occupied non-black cells.
+- Export decision: eligible for a reviewed PUBLIC-BUILD/HUB-EXPORT subset. Preserve CC0/source evidence and a category manifest; do not bulk-promote the atlas before creator-facing search and grouping exist.
+
+### Robot Warfare Asset Pack
+
+- Creator/source identity from local README: Matt Walkden, <https://mattwalkden.itch.io/>.
+- Local source: `raw base assets/New/Robot Warfare Asset Pack 24-11-21/`.
+- Local evidence: `License.txt` contains the complete CC0 dedication; `README.txt` repeats public-domain/CC0 status.
+- Inventory: 45 PNG files plus local documentation; robots, projectiles/effects, and overhead-combat candidates.
+- Export decision: eligible for curated PUBLIC-BUILD/HUB-EXPORT admission after exact selected files, roles, and transformations are recorded.
+
+### Elthen 2D Pixel Art Cat Sprites
+
+- Creator: Elthen / Elthen's Pixel Art Shop.
+- Public source: <https://elthen.itch.io/2d-pixel-art-cat-sprites>.
+- License source: <https://www.patreon.com/posts/licensing-27430241>.
+- Exact local source: `raw base assets/New/Cat Sprite Sheet.png`.
+- SHA-256: `28723E8039CDE4218DA26FF51CBBACA05052AB7C27CA2EB896CF4BB11392FD29`.
+- Verified geometry: 256×320; 8×10 grid of 32×32 cells; 57 occupied cells and 23 deliberate blanks.
+- Current-license assumption: the license page says its new terms apply to assets bought after November 1, 2025. The local August 2026 intake is treated under those terms unless an earlier purchase record establishes otherwise.
+- Allowed locally: personal/commercial project use, modification, importer testing, animation labeling, and a local Ambient Desk Pet prototype. DACK's use is not model training.
+- Forbidden by policy: raw or modified redistribution; repository admission; public default shelves; portable/hub asset export; blockchain, crypto, NFT, play-to-earn, or metaverse use; and training any LLM or generative-AI system with the art.
+- Public-build decision: use original/CC0/otherwise redistribution-safe replacement art for the starter cat, or obtain a written editor-specific grant before promotion.
+
+### Mattz Art FREE Cat 2D Pixel Art
+
+- Creator: Mattz Art.
+- Public source: <https://xzany.itch.io/cat-2d-pixel-art>.
+- Exact local source: `raw base assets/New/CATS/FREE_Cat 2D Pixel Art/FREE_Cat 2D Pixel Art/`.
+- Local evidence: `License.txt` permits personal/commercial game-project use and modification, says the asset must be part of a project and must not be resold or redistributed as a game asset, makes credit optional but appreciated, and prohibits NFT use. The official page displays the same terms and exact free ZIP name.
+- Free-pack contents: `IDLE`, `WALK`, `RUN`, `ATTACK 1`, `HURT`, `JUMP`, and `RUNNING JUMP` transparent PNG strips plus a preview and license.
+- Verified import geometry: uniform 80×64 frame canvases containing approximately 32×32 cat art. Frame counts are Idle 8, Walk 12, Run 8, Attack 8, Hurt 4, Jump 3, and Running Jump 3: 46 frames total.
+- Import profile: named-strip intake at 80×64; retain the shared canvas and a calibrated foot baseline rather than destructively trimming every frame. The wide canvas gives tail/jump/attack motion room without changing actor scale.
+- Capability record: `renderInApp=true`, `configureInstance=true`, `modifyPixels=true`, `editAnimationMetadata=true`, `editPixels=false`, `referenceFromLevel=true`, `includeInPublicApp=true`, and `includeInStandaloneExport=true`. The license's express permission for any personal/commercial game project covers functional inclusion in a compiled playable export. `exportSourceOrDerivedArt=false` for the bundled copy. `includeInPortableLevel` remains unnecessary when the level can reference DACK's built-in actor ID; if a portable package must carry the pixels, it must be a playable project rather than an editable asset bundle and must pass the same no-loose-art audit.
+- Product role: first admitted built-in Ambient Desk Pet baseline. Levels normally reference the installed actor ID, and the sprite is never offered as a creator asset download. Compiled games may incorporate it as a functional actor without exposing source sheets or frames. Credit Mattz Art despite attribution being optional.
+- Admitted runtime subset: `assets/third_party/mattz-cat-free/` contains seven byte-identical renamed strips, retained license text, exact source/hash manifest, stable crop policy, and distribution boundary. The intake audit verifies all hashes, 46 frame mappings, and the dedicated Pounce sequence.
+
+### ToffeeCraft Cat User Interface
+
+- Creator: ToffeeCraft.
+- Public source: <https://toffeecraft.itch.io/cat-user-interface>.
+- Exact local source: `raw base assets/New/CATS/CatUIFree/CatUIFree/free.png`;
+  retained archive: `raw base assets/New/CATS/Archives/CatUIFree.zip`.
+- Official terms: personal and commercial project use is allowed; modification,
+  adaptation, and editing are allowed; incorporation into games and multimedia
+  productions is allowed; standalone redistribution or resale is prohibited.
+- Admitted runtime subset: `assets/third_party/toffeecraft-cat-ui/cat-ui-free.png`,
+  the 256x128 free atlas from `CatUIFree.zip`, plus its local license summary and
+  exact hash manifest.
+- Product role: embedded visual skin/icon source for the Desk Cat's compact
+  right-click behavior card.
+- Capability record: `renderInApp=true`, `configureInstance=true`,
+  `modifyPixels=true`, `referenceFromLevel=true`, `includeInPublicApp=true`,
+  `includeInPortableLevel=false`, and `exportSourceOrDerivedArt=false`.
+- Export decision: levels store behavior values and the built-in skin ID only.
+  The atlas never appears in a raw UI shelf, loose export, or downloadable Card.
+
+### New-vault restricted and excluded sources
+
+- `Cat Sprite Sheet.png`: exact Elthen source/license identified; local prototype only because redistribution is prohibited.
+- Tiny RPG Character Packs 01/02 by Zerie: commercial game use permitted, raw redistribution/re-upload forbidden; local direct-ZIP importer fixtures only.
+- `32rogues`: local terms prohibit generative-AI projects; excluded from DACK use.
+- Abandoned Outpost, Pixel Crawler, Tech Dungeon, Outer Buddies, and other no-redistribution store packs: local creator inputs only; never default shelves or raw hub exports.
+- GodotProject, RPG Effects, Mana Seed, Raven, GandalfHardcore, Basic Asset Pack, Female Adventurer, and unidentified samples: quarantine/reference-only pending exact source and license evidence.
+- Full inventory and evidence: `../../docs/DACK-New-Asset-Intake-2026-08-11.md`.
 
 ### Other raw packs
 

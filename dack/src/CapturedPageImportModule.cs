@@ -59,6 +59,14 @@ public static class CapturedPageImportModule
         if (source.IsEmpty())
             return null;
 
+        return CreateFromImage(source, Path.GetFileName(filePath));
+    }
+
+    public static CapturedPageFrame? CreateFromImage(Image source, string sourceName)
+    {
+        if (source is null || source.IsEmpty() || source.GetWidth() <= 0 || source.GetHeight() <= 0)
+            return null;
+
         Image original = Image.CreateFromData(
             source.GetWidth(),
             source.GetHeight(),
@@ -69,7 +77,6 @@ public static class CapturedPageImportModule
         original.Convert(Image.Format.Rgba8);
 
         Image clone = CopyImage(original);
-        string sourceName = Path.GetFileName(filePath);
         SnapshotBaseline baseline = SnapshotBaseline.Admit(original, sourceName);
         IntakeRecipe recipe = IntakeRecipeStore.TryLoad(baseline.Id, baseline.PixelSize, out IntakeRecipe storedRecipe)
             ? storedRecipe

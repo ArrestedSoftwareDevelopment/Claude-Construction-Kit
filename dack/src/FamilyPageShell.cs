@@ -17,9 +17,10 @@ public partial class FamilyPageShell : VBoxContainer
         Label familyLabel = new()
         {
             Text = family.ToUpperInvariant(),
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ThemeTypeVariation = "DackHeading"
         };
-        familyLabel.AddThemeColorOverride("font_color", new Color("#FF5C35"));
+        familyLabel.AddThemeColorOverride("font_color", DackUiTheme.Magenta);
         familyLabel.AddThemeFontSizeOverride("font_size", 15);
         AddChild(familyLabel);
 
@@ -48,14 +49,10 @@ public partial class FamilyPageShell : VBoxContainer
             Alignment = HorizontalAlignment.Left,
             FocusMode = FocusModeEnum.None,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 34)
+            CustomMinimumSize = new Vector2(0, 34),
+            ThemeTypeVariation = "DackSectionButton"
         };
         header.AddThemeFontSizeOverride("font_size", 11);
-        header.AddThemeColorOverride("font_color", new Color("#F7F5EF"));
-        header.AddThemeColorOverride("font_hover_color", Colors.White);
-        header.AddThemeStyleboxOverride("normal", FlatStyle("#344454"));
-        header.AddThemeStyleboxOverride("hover", FlatStyle("#40556A"));
-        header.AddThemeStyleboxOverride("pressed", FlatStyle("#263746"));
         section.AddChild(header);
 
         PanelContainer contentPanel = new()
@@ -63,7 +60,7 @@ public partial class FamilyPageShell : VBoxContainer
             Visible = expanded,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        contentPanel.AddThemeStyleboxOverride("panel", FlatStyle("#F7F5EF"));
+        contentPanel.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Paper.ToHtml(), "#C6CFD5", 5, 1));
         MarginContainer margin = new();
         margin.AddThemeConstantOverride("margin_left", 10);
         margin.AddThemeConstantOverride("margin_top", 8);

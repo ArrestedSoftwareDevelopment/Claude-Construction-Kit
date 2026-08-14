@@ -23,7 +23,8 @@ public enum WorldObjectKind
     PinballGate,
     Coin,
     Gem,
-    Barricade
+    Barricade,
+    RollingBarrel
 }
 
 public enum MarkerRole

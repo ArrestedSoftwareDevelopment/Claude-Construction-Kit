@@ -187,6 +187,16 @@ The implemented `FamilyPageShell` nine-section family pages are a useful RAD sca
 - Body text and control labels must meet strong light/dark contrast; faint gray-on-gray labels are defects. Selected, focused, disabled, warning, and error states must differ by more than color alone.
 - `Tab`/`Shift+Tab` traverse controls in reading order; arrow keys change tabs, lists, frame selections, and numeric steps where expected; `Enter`/`Space` activate the focused control.
 - Every mouse action that changes durable state needs a keyboard path. Visible focus rings are mandatory, and focus returns to the invoking control when a transient surface closes.
+- Settings includes a dedicated **Input Profiles** page: searchable action rows,
+  primary/alternate bindings, `Press a key…` capture, context-aware conflict
+  explanations, clear/reset, preset selection, and explicit profile
+  import/export. Controls are grouped as Safety, Application, Gameplay,
+  Toolkit, and Creator rather than presented as one undifferentiated key list.
+- Rebinding a protected global Safety command uses a two-phase handoff: register
+  and test the proposed chord first, then release the old chord. A failed or
+  conflicting proposal leaves the known-working Boss/Overlay Return binding in
+  place. No modal, text field, playset, or full-screen workspace may suppress
+  Safety commands.
 - Right-click context/quick Inspector commands are reachable with `Shift+F10`/Menu key and the persistent Inspector command; a floating Inspector is modeless, draggable, pinnable/dockable, and viewport-clamped.
 - Tooltips supplement concise labels; they do not carry essential instructions that keyboard users cannot reach.
 - The two-level picker keeps the selected card's thumbnail, name, source/provenance badge, and a small preview beside the pull-downs; search, recent, and favorites are available inside the second list.
@@ -210,11 +220,11 @@ The implemented `FamilyPageShell` nine-section family pages are a useful RAD sca
 
 The CC0 Kenney UI Pack is an approved seed for DACK's creator-facing chrome. The complete local bundle copy and its CC0 record have been audited; use that canonical copy rather than importing the duplicate standalone pack. Admission still means a curated subset through one shared Godot theme, not hundreds of per-button texture assignments. Exact shipping status remains governed by `dack/assets/ASSET_PROVENANCE.md`.
 
-- Use neutral Grey for ordinary controls, Blue for selection/active state, and Green for Apply/Play/success. The local Red family contains only two arrow sprites, so destructive or stop/cancel actions keep DACK's high-contrast red style token instead of pretending the pack supplies a complete red control state.
+- Use neutral Grey for ordinary controls. Selection/active, primary creation, warning/goal, and destructive states use DACK's restrained teal, magenta, amber, and red semantic tokens so meaning does not depend on swapping the entire control skin.
 - Prefer content-sized rectangular controls, compact square icon buttons, checkboxes, arrows, slider parts, and close gadgets. The pack does not override the rule that buttons should not stretch across the screen by default.
-- Pair Default and Double assets as 1x/2x DPI variants. Use explicit texture/content margins or `StyleBoxTexture` nine-slicing so labels can grow without distorting corners.
+- The first runtime slice uses Double assets with explicit `StyleBoxTexture` nine-slicing so labels can grow without distorting corners. Default/vector masters remain in the raw vault for a later measured DPI strategy rather than loading parallel variants speculatively.
 - Retain DACK's high-contrast text tokens and focus rings. A colorful skin cannot make disabled, selected, focused, or keyboard states ambiguous.
-- Keep the normal system-readable font for body labels and forms. `Kenney Future` may be an optional arcade/display heading; it is not the default small-text font.
+- Keep the normal system-readable font for body labels and forms. `Kenney Future Narrow` is the admitted heading/display face; it is not the default small-text font.
 - Theme sprites belong to editor chrome and HUD cards. They do not become document geometry, playfield art, collision, or captured-source content unless a creator deliberately places an exported UI card as an object.
 - Admit only the reviewed subset used by the theme and load it once. Hidden pages should not create their own texture copies.
 
@@ -531,6 +541,23 @@ Implementation notes:
 - Store user preference as `System`, `Light`, `Dark`, `Quiet Office`, `Arcade Neon`, `Terminal/BBS`, or `Debug`.
 - At startup, read the OS/system theme if Godot exposes it cleanly on the platform; otherwise default to `System` with light-safe values.
 - Make effects request theme colors/intensity from the service, so Brickbat explosions, Pinball underlays, HUDs, and editor handles can adapt together.
+
+## Implemented visual-language baseline (2026-08-11)
+
+The first unified theme pass is now implemented in `DackUiTheme` and inherited by the main editor, Cockpit, Cards/Shelves, Inspector, family pages, Sprite/Animation workspace controls, and Snapshot Workshop.
+
+The baseline deliberately uses the Kenney UI pack as a **small component source**, not as an all-over arcade skin:
+
+- Grey / Default / Double-resolution is the canonical control family.
+- Depth-flat nine-patch buttons provide click affordance; flat surfaces remain dominant elsewhere.
+- The shipped manifest is intentionally tiny: Double rectangle button faces, compact Default disclosure/checkbox icons, and Kenney Future Narrow.
+- The readable system sans remains the body face. Kenney Future Narrow is limited to headings and compact display labels.
+- Neutral charcoal chrome, cream/white work surfaces, and grey controls keep the captured source visually dominant.
+- Semantic accents are DACK-owned: teal for active/selected, magenta for primary creation/commit, amber for warning/goal, and red for destructive/close.
+- Cards retain fixed card-like proportions and never stretch merely to fill a row. Ordinary buttons also retain content width.
+- Primary, destructive, section-header, heading, chrome-heading, and muted-label variants are named theme roles rather than copied local styling.
+
+Raw variants, SVG masters, and atlases remain in the asset vault. Runtime UI may only load files listed in `dack/assets/third_party/kenney-ui/MANIFEST.md`; adding another color/shape requires a concrete interaction role, not decorative preference.
 
 ## Design North Star
 

@@ -32,6 +32,14 @@ Visual Studio is the preferred IDE, but the project builds without depending on 
 
 ## Build and Run
 
+The importer/animation/grid foundation can be checked without loading the full editor or any raw-vault asset:
+
+```powershell
+.\Godot_v4.7.1-stable_mono_win64\Godot_v4.7.1-stable_mono_win64_console.exe --headless --path .\dack res://FoundationAudit.tscn
+```
+
+It uses generated fixtures only and should report `FOUNDATION FIXTURE AUDIT PASS`.
+
 From the `dack` directory:
 
 ```powershell
@@ -59,8 +67,19 @@ If neither exists, procedural fallback terrain is used.
 | Freeze/resume the running simulation | **F7** |
 | Toggle the thin RAD quick strip | **F1** |
 | Boss Key | **Ctrl+Alt+B** |
+| Enter/leave experimental Live Overlay 0 | **Ctrl+Alt+O** |
+| Arm/release Live Overlay interaction | **Ctrl+Alt+I** or **Esc** to release |
+| Capture/analyze a Live Source refresh candidate | **Ctrl+Alt+R** |
 
-`Ctrl+Alt+B` is the current test binding, not yet the settled production default. Esc is ordinary navigation; the Boss Key is the safety/privacy escape and should hide/neutralize all DACK surfaces.
+On Windows, `Ctrl+Alt+B` and `Ctrl+Alt+O` are process-global: they continue to work while an underlying desktop application has focus. Live Overlay 0 fails closed if these safety shortcuts cannot be registered. Esc is ordinary navigation; the Boss Key is the safety/privacy escape and hides all DACK surfaces. `Ctrl+Alt+O` restores the normal DACK window after an overlay test.
+
+Live Overlay 0 is the first hardware-testable desktop-toy foundation. It places a doubled Desk Cat and a diagnostic pointer crosshair over desktop/source monitor 0 without capturing a screenshot or running OCR. The overlay is intended to be passive and click-through. Use the twenty-minute test matrix in [`../docs/DACK-Live-Desktop-Overlay-Pipeline.md`](../docs/DACK-Live-Desktop-Overlay-Pipeline.md) before treating that behavior as verified on a particular Windows/monitor/DPI configuration.
+
+While the overlay is active, `Ctrl+Alt+I` explicitly arms a visibly labeled 20-second Interaction Mode. Right-click the live cat to open its behavior card or drag it along the desktop floor. Choose Observe, Watch Pointer, Chase Pointer, or Laser Pointer. Esc, `Ctrl+Alt+I`, timeout, Boss, or leaving the overlay restores full click-through immediately. Interaction is never silently armed.
+
+The interaction banner also reports the frozen text-map binding. **Use frozen text surfaces** lets the cat treat analyzed text lines as support: it can land and fall at their edges, jump toward reachable higher lines, and crawl/climb closely spaced lines while pursuing a pointer or laser target. This is a frozen semantic projection, not live OCR. Snapshot pixels register 1:1 from the top-left of monitor 0; a smaller captured application leaves the remaining desktop outside the semantic map rather than stretching it. Put the matching captured document in that position beneath the overlay for a meaningful alignment test. If the map is missing or larger than the monitor, DACK reports that condition and uses the desktop floor only.
+
+`Ctrl+Alt+R` performs one explicit monitor-0 refresh. DACK hides its overlay for two frames, captures the real monitor once, creates and analyzes a separate immutable candidate, then shows a summary of detected words, lines, paragraphs, and visual/UI regions. **Apply New Snapshot** atomically replaces the active working Snapshot and rebinds the cat; **Keep Current**, timeout, Boss, or leaving the overlay discards the candidate. Continuous capture remains off. Accepted PNG history is written under the git-ignored `dack/snapshots/` directory and is never added to the repository automatically.
 
 At cold launch, DACK shows only a translucent logo and the `Ctrl+Alt+B` show/hide hint. Press **Esc** or **F1** to reveal the ordinary workspace.
 
@@ -124,10 +143,12 @@ The current prototype contains two related surfaces:
 Current animation behavior:
 
 - labels may use any number of frames;
+- leaving Sequence blank uses Start/End; entering displayed numbers such as `2,7,8,9,8` previews and applies that exact skipped/repeated order;
+- Events accepts entries such as `3:Projectile=default-shot; 5:Sound=pew` and validates them against one-based playback positions;
 - `-` in either endpoint makes an action unavailable;
 - ping-pong can turn a short sequence into a forward/reverse motion;
 - Strobe and count support death/damage/power-up previews;
-- Save/Load animation labels uses source-aware `.dackanim.json` manifests;
+- Save/Load animation labels uses source-aware `.dackanim.json` manifests; version 2 stores exact sequences and timeline events while loading version 1 ranges;
 - creator-tested mappings are intended to become curated source defaults.
 
 The full Sprite Studio is transitional UI. The product target is a responsive, high-contrast owned page with a neutral preview stage, side-by-side animated/edit frames, label-click preview, frame arrows, and scrollable strips/labels.
@@ -154,6 +175,19 @@ The full Sprite Studio is transitional UI. The product target is a responsive, h
 “Implemented” here means present in the RAD, not fully generalized, optimized, or cleared for public distribution.
 
 ## Current Smoke Test
+
+For headless checks, use the workspace wrapper rather than invoking Godot
+directly. It forces dummy audio and redirects the log from Godot's AppData
+`user://logs` location into the ignored project `.godot/headless-logs/`
+directory. This avoids a Godot 4.7.1 native crash observed when the default log
+path was unavailable and retains a timestamped log for every run:
+
+```powershell
+.\tools\run-godot-headless.cmd -Scene res://NewAssetIntakeAudit.tscn
+```
+
+Use `-SingleThreaded` only while isolating a suspected scene-thread issue; it is
+not the normal test mode because it changes scheduling behavior.
 
 1. Build the C# project successfully.
 2. Launch and confirm the source page is sharp at native resolution.

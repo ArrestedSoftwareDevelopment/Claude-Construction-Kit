@@ -132,7 +132,7 @@ public partial class AnimationStripPreview : Control
     {
         foreach (AnimationClipLabel label in _labels)
         {
-            if (!Contains(label.Range, frame))
+            if (!Contains(label, frame))
                 continue;
 
             return new Color(label.Color.R, label.Color.G, label.Color.B, 0.38f);
@@ -145,7 +145,7 @@ public partial class AnimationStripPreview : Control
     {
         foreach (AnimationClipLabel label in _labels)
         {
-            if (label.PingPong && Contains(label.Range, frame))
+            if (label.PingPong && Contains(label, frame))
                 return true;
         }
 
@@ -157,5 +157,19 @@ public partial class AnimationStripPreview : Control
         int start = Mathf.Min(range.Start, range.End);
         int end = Mathf.Max(range.Start, range.End);
         return frame >= start && frame <= end;
+    }
+
+    private static bool Contains(AnimationClipLabel label, int frame)
+    {
+        if (label.FrameSequence is null || label.FrameSequence.Count == 0)
+            return Contains(label.Range, frame);
+
+        foreach (int sequenceFrame in label.FrameSequence)
+        {
+            if (sequenceFrame == frame)
+                return true;
+        }
+
+        return false;
     }
 }

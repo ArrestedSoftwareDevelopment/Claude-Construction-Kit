@@ -2,7 +2,7 @@
 
 > Document status: Active architecture and optimization plan
 >
-> Last reviewed: 2026-08-03
+> Last reviewed: 2026-08-11
 >
 > Implementation status: RAD features exist; release packaging and compiled
 > importer manifests are planned
@@ -82,6 +82,7 @@ Top-level raw packs observed:
 | StickmanPack-V0.2 | 8 | tiny | PNG | Admitted Stickman animation source with melee/death coverage |
 | The Game Creator's Pack | 44 | 161 MB | WAV, MP3, PNG | Owner reports usage rights; REPO/DEV-TEST importer/animation use pending exact redistribution record |
 | Warped shooting fx files | 276 | 16 MB | PNG, ASEPRITE, GIF, PDF, MP3 | Candidate projectile/effects animation source, license present |
+| Purchased intake set | 999 | about 57 MiB | Godot 3/4 projects, PNG, Unity/C#, EXE/PCK, ZIP | PixelLevel generation algorithms, PixelMob clip/event schema, PixelItem fixed-grid fixture, optional PixelInterface skin, and license-sensitive references; see `DACK-Purchased-Asset-Intake-2026-08-11.md` |
 
 ## Important Observations
 
@@ -93,10 +94,13 @@ and its source/license records. Blue, Green, Grey, Red, and Yellow each provide
 All-in-One copy is byte-equal for all 1,315 shared files and adds ten
 spritesheet PNG/XML files, so use that copy as canonical and never import both.
 
-Promote only manifest-listed controls into a shared Godot Theme. Prefer the
-bundle's atlases and one resolution tier, while retaining vector and high-DPI
-sources in the raw vault. Do not run these assets through actor/frame detection
-or import every loose variant into every page.
+The first manifest-listed runtime slice is now promoted into a shared Godot
+Theme: Grey/Double depth-flat and flat button faces, compact Default
+checkbox/disclosure icons, and Kenney Future Narrow. The shared
+theme is inherited by the Cockpit, Snapshot Workshop, cards/shelves, Inspector,
+and Sprite/Animation editor controls. Vector masters, unused colors, gloss and
+gradient variants, and atlases remain in the raw vault. Do not run these assets
+through actor/frame detection or import every loose variant into every page.
 
 ### Kenney All-in-One is an audio-first catalog
 
@@ -279,9 +283,10 @@ Current import process decision:
 2. **Quarantine is never distributable.** Quarantined files are local-only until promoted.
 3. **Repository presence is not release approval.** `project/` may contain
    REPO/DEV-TEST fixtures needed by the RAD.
-4. **Promotion requires provenance.** Every promoted asset needs exact source,
-   creator, license, retained license record, admitted file list, intended use,
-   transformation history, and attribution string where applicable.
+4. **Promotion requires provenance and universal creator credit.** Every
+   promoted asset needs exact source, creator, license, retained license record,
+   admitted file list, intended use, transformation history, required
+   attribution text, and a courtesy credit even when attribution is optional.
 5. **Promotion requires an explicit tier.** PUBLIC-BUILD and HUB-EXPORT are
    separate decisions.
 6. **Prefer curated subsets.** Admit the smallest useful runtime slice, not whole packs.
@@ -302,8 +307,9 @@ Before the first public build, add a packaging check that:
 - excludes RAW-LOCAL, quarantine, and REPO/DEV-TEST assets plus all derived
   caches;
 - verifies source, creator, license, admitted-file map, transformations, and
-  required credit for every packaged third-party file;
-- produces credits from the same data instead of a separately maintained list;
+  required/requested/courtesy credit for every packaged third-party file;
+- produces complete credits from the same data and reconciles the human-readable
+  `dack/assets/ASSET_CREDITS.md` ledger instead of allowing two divergent lists;
 - audits the final package and fails if any asset is unclassified; and
 - retains the packaged-file report with the release.
 

@@ -15,6 +15,15 @@ public enum ActorAiMode
     Flying
 }
 
+public enum AmbientTargetMode
+{
+    Observe,
+    WatchPointer,
+    ChasePointer,
+    LaserPointer,
+    AutonomousLaser
+}
+
 public partial class ActorView : Control
 {
     private EditableSpriteModel? _model;
@@ -59,6 +68,13 @@ public partial class ActorView : Control
     public Color ActorTint { get; set; } = Colors.White;
     public float ActorOpacity { get; set; } = 1f;
     public bool ShadowEnabled { get; set; } = true;
+    public AmbientTargetMode AmbientTarget { get; set; } = AmbientTargetMode.Observe;
+    public bool BashText { get; set; }
+    public bool WanderWhenIdle { get; set; } = true;
+    public bool NapWhenIdle { get; set; } = true;
+    public float LaserOffsetDistance { get; set; } = 140f;
+    public float LaserOffsetAngleDegrees { get; set; } = -25f;
+    public bool NativeFacesRight { get; set; } = true;
 
     public bool IsPlayable
     {
@@ -117,6 +133,7 @@ public partial class ActorView : Control
 
     public override void _Ready()
     {
+        TextureFilter = TextureFilterEnum.Nearest;
         MouseDefaultCursorShape = CursorShape.PointingHand;
         TooltipText = $"Select {ActorName}";
     }
@@ -275,7 +292,7 @@ public partial class ActorView : Control
 
         DrawSpriteShadow(texture, sourceRegion, drawPosition, drawSize);
 
-        if (!FacingRight)
+        if (FacingRight != NativeFacesRight)
             DrawSetTransform(new Vector2(Size.X, 0), 0, new Vector2(-1, 1));
 
         Color modulate = ActorTint;

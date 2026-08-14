@@ -11,7 +11,9 @@ public enum ActorMotionState
     RunShoot,
     JumpShoot,
     Punch,
+    Pounce,
     Roll,
     Shield,
+    Hurt,
     Death
 }

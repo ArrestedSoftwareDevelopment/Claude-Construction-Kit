@@ -14,6 +14,7 @@ public sealed class SpriteAnimationSet
     private const string StickmanV2Root = "res://assets/third_party/stickman-pack-v0.2";
     private const string DungeonRoot = "res://assets/third_party/8-bit-dungeon";
     private const string KnightRoot = "res://assets/project/knight";
+    private const string MattzCatRoot = "res://assets/third_party/mattz-cat-free";
     private const string SunnyDragonRelativePath = "raw base assets/Legacy Collection/Legacy Collection/Assets/Misc/Characters/sunny-dragon/spritesheets/sunny-dragon-fly.png";
     private const string TgcPlatformerRuntimePath = "res://assets/project/game-creators-pack/platformer-spritesheet.png";
     private const string TgcShooterBossRuntimePath = "res://assets/project/game-creators-pack/shooter-boss-sprite.png";
@@ -31,17 +32,47 @@ public sealed class SpriteAnimationSet
     private readonly Dictionary<ActorMotionState, SpriteFrame[]> _frames;
     private readonly Dictionary<ActorMotionState, float> _frameRates;
     private readonly HashSet<ActorMotionState> _oneShotStates;
+    private readonly Dictionary<ActorMotionState, AnimationClipDefinition> _clipDefinitions;
     private delegate bool SpriteFrameLoader(out SpriteFrame[] frames);
 
     private SpriteAnimationSet(
         Dictionary<ActorMotionState, SpriteFrame[]> frames,
         Dictionary<ActorMotionState, float>? frameRates = null,
-        HashSet<ActorMotionState>? oneShotStates = null
+        HashSet<ActorMotionState>? oneShotStates = null,
+        Dictionary<ActorMotionState, AnimationClipDefinition>? clipDefinitions = null
     )
     {
         _frames = frames;
         _frameRates = frameRates ?? [];
         _oneShotStates = oneShotStates ?? [];
+        _clipDefinitions = clipDefinitions ?? [];
+    }
+
+    public AnimationClipDefinition? GetClipDefinition(ActorMotionState state)
+        => _clipDefinitions.GetValueOrDefault(state);
+
+    public int GetFrameCount(ActorMotionState state)
+        => _frames.TryGetValue(state, out SpriteFrame[]? frames) ? frames.Length : 0;
+
+    public SpriteAnimationSet WithClipOverrides(
+        IReadOnlyList<SpriteFrame> sourceFrames,
+        IReadOnlyDictionary<ActorMotionState, AnimationClipDefinition> overrides
+    )
+    {
+        Dictionary<ActorMotionState, SpriteFrame[]> frames = new(_frames);
+        Dictionary<ActorMotionState, AnimationClipDefinition> definitions = new(_clipDefinitions);
+        foreach ((ActorMotionState state, AnimationClipDefinition clip) in overrides)
+        {
+            frames[state] = clip.Resolve(sourceFrames);
+            definitions[state] = clip;
+        }
+
+        return new SpriteAnimationSet(
+            frames,
+            new Dictionary<ActorMotionState, float>(_frameRates),
+            new HashSet<ActorMotionState>(_oneShotStates),
+            definitions
+        );
     }
 
     public static SpriteAnimationSet? TryLoadStickman()
@@ -138,6 +169,83 @@ public sealed class SpriteAnimationSet
         }
 
         return new SpriteAnimationSet(frames);
+    }
+
+    public static SpriteAnimationSet? TryLoadMattzCat()
+    {
+        Dictionary<ActorMotionState, SpriteFrame[]> frames = [];
+        Rect2I stableCrop = new(4, 12, 64, 40);
+        AddUniformStripFrames(frames, ActorMotionState.Idle, $"{MattzCatRoot}/idle.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Run, $"{MattzCatRoot}/run.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Crawl, $"{MattzCatRoot}/walk.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.JumpUp, $"{MattzCatRoot}/jump.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.JumpDown, $"{MattzCatRoot}/jump.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Fall, $"{MattzCatRoot}/running-jump.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.RunShoot, $"{MattzCatRoot}/attack-1.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.JumpShoot, $"{MattzCatRoot}/running-jump.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Punch, $"{MattzCatRoot}/attack-1.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Pounce, $"{MattzCatRoot}/running-jump.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Hurt, $"{MattzCatRoot}/hurt.png", 80, 64, stableCrop);
+        AddUniformStripFrames(frames, ActorMotionState.Death, $"{MattzCatRoot}/hurt.png", 80, 64, stableCrop);
+
+        if (!frames.ContainsKey(ActorMotionState.Idle))
+            return null;
+
+        foreach (ActorMotionState state in Enum.GetValues<ActorMotionState>())
+        {
+            if (!frames.ContainsKey(state))
+                frames[state] = frames[ActorMotionState.Idle];
+        }
+
+        return new SpriteAnimationSet(
+            frames,
+            new Dictionary<ActorMotionState, float>
+            {
+                [ActorMotionState.Idle] = 6f,
+                [ActorMotionState.Crawl] = 8f,
+                [ActorMotionState.Run] = 12f,
+                [ActorMotionState.JumpUp] = 10f,
+                [ActorMotionState.JumpDown] = 10f,
+                [ActorMotionState.Fall] = 10f,
+                [ActorMotionState.RunShoot] = 14f,
+                [ActorMotionState.JumpShoot] = 12f,
+                [ActorMotionState.Punch] = 14f,
+                [ActorMotionState.Pounce] = 12f,
+                [ActorMotionState.Hurt] = 8f,
+                [ActorMotionState.Death] = 8f
+            },
+            new HashSet<ActorMotionState>
+            {
+                ActorMotionState.JumpUp,
+                ActorMotionState.JumpDown,
+                ActorMotionState.RunShoot,
+                ActorMotionState.JumpShoot,
+                ActorMotionState.Punch,
+                ActorMotionState.Pounce,
+                ActorMotionState.Hurt,
+                ActorMotionState.Death
+            }
+        );
+    }
+
+    public static bool TryLoadMattzCatEditorFrames(out SpriteFrame[] frames)
+    {
+        frames = [];
+        SpriteAnimationSet? actor = TryLoadMattzCat();
+        if (actor is null)
+            return false;
+
+        frames =
+        [
+            .. actor._frames[ActorMotionState.Idle],
+            .. actor._frames[ActorMotionState.Crawl],
+            .. actor._frames[ActorMotionState.Run],
+            .. actor._frames[ActorMotionState.Punch],
+            .. actor._frames[ActorMotionState.Hurt],
+            .. actor._frames[ActorMotionState.JumpUp],
+            .. actor._frames[ActorMotionState.Pounce]
+        ];
+        return frames.Length == 46;
     }
 
     public static SpriteAnimationSet? TryLoadKnight()
@@ -1519,6 +1627,52 @@ public sealed class SpriteAnimationSet
             frames[state] = loaded.ToArray();
     }
 
+    private static void AddUniformStripFrames(
+        Dictionary<ActorMotionState, SpriteFrame[]> frames,
+        ActorMotionState state,
+        string resourcePath,
+        int frameWidth,
+        int frameHeight,
+        Rect2I stableCrop
+    )
+    {
+        string filePath = ProjectSettings.GlobalizePath(resourcePath);
+        if (!File.Exists(filePath))
+            return;
+
+        Image sheet = Image.LoadFromFile(filePath);
+        if (sheet.IsEmpty()
+            || frameWidth <= 0
+            || frameHeight <= 0
+            || sheet.GetHeight() != frameHeight
+            || sheet.GetWidth() % frameWidth != 0
+            || stableCrop.Position.X < 0
+            || stableCrop.Position.Y < 0
+            || stableCrop.End.X > frameWidth
+            || stableCrop.End.Y > frameHeight)
+        {
+            return;
+        }
+
+        sheet.Convert(Image.Format.Rgba8);
+        ImageTexture texture = ImageTexture.CreateFromImage(sheet);
+        int frameCount = sheet.GetWidth() / frameWidth;
+        SpriteFrame[] loaded = new SpriteFrame[frameCount];
+        Vector2 displaySize = stableCrop.Size;
+        for (int i = 0; i < frameCount; i++)
+        {
+            Rect2 source = new(
+                i * frameWidth + stableCrop.Position.X,
+                stableCrop.Position.Y,
+                stableCrop.Size.X,
+                stableCrop.Size.Y
+            );
+            loaded[i] = new SpriteFrame(texture, source, displaySize);
+        }
+
+        frames[state] = loaded;
+    }
+
     private static void AddSingleFileFrames(
         Dictionary<ActorMotionState, SpriteFrame[]> frames,
         ActorMotionState state,
@@ -1590,58 +1744,51 @@ public sealed class SpriteAnimationSet
         MakeNearWhiteTransparent(sheet);
         ThickenOpaquePixels(sheet, 1);
 
-        int columns = Mathf.Max(1, sheet.GetWidth() / frameSize);
-        int rows = Mathf.Max(1, sheet.GetHeight() / frameSize);
+        IReadOnlyList<Rect2I> cells = SpriteSheetSlicer.CalculateCells(
+            sheet.GetSize(),
+            new SpriteSheetGridSpec(new Vector2I(frameSize, frameSize), Vector2I.Zero, Vector2I.Zero)
+        );
         ImageTexture texture = ImageTexture.CreateFromImage(sheet);
         Vector2 displaySize = new(frameSize, frameSize);
-        int groundedSourceHeight = FindSharedGridFootBaseline(sheet, frameSize, columns, rows);
+        int groundedSourceHeight = FindSharedGridFootBaseline(sheet, cells, frameSize);
 
-        for (int row = 0; row < rows; row++)
+        foreach (Rect2I source in cells)
         {
-            for (int column = 0; column < columns; column++)
-            {
-                Rect2I source = new(column * frameSize, row * frameSize, frameSize, frameSize);
-                if (IsTransparentFrame(sheet, source))
-                    continue;
+            if (!SpriteSheetSlicer.HasVisiblePixels(sheet, source))
+                continue;
 
-                // Keep the full, stable animation canvas for scaling, but do not draw the
-                // shared transparent strip beneath the actors. ActorView bottom-aligns the
-                // source region to its collision body; leaving this padding in the region
-                // makes visible feet hover above an otherwise correct text-floor collision.
-                // A baseline shared by the whole strip preserves raised feet and gait bounce.
-                Rect2 groundedSource = new(source.Position, new Vector2(frameSize, groundedSourceHeight));
-                frames.Add(new SpriteFrame(texture, groundedSource, displaySize));
-            }
+            // Keep the full, stable animation canvas for scaling, but do not draw the
+            // shared transparent strip beneath the actors. ActorView bottom-aligns the
+            // source region to its collision body; leaving this padding in the region
+            // makes visible feet hover above an otherwise correct text-floor collision.
+            // A baseline shared by the whole strip preserves raised feet and gait bounce.
+            Rect2 groundedSource = new(source.Position, new Vector2(frameSize, groundedSourceHeight));
+            frames.Add(new SpriteFrame(texture, groundedSource, displaySize));
         }
     }
 
-    private static int FindSharedGridFootBaseline(Image sheet, int frameSize, int columns, int rows)
+    private static int FindSharedGridFootBaseline(Image sheet, IReadOnlyList<Rect2I> cells, int frameSize)
     {
         int bottomExclusive = 1;
-        for (int row = 0; row < rows; row++)
+        foreach (Rect2I cell in cells)
         {
-            for (int column = 0; column < columns; column++)
+            for (int localY = cell.Size.Y - 1; localY >= 0; localY--)
             {
-                int originX = column * frameSize;
-                int originY = row * frameSize;
-                for (int localY = frameSize - 1; localY >= 0; localY--)
+                bool rowHasInk = false;
+                for (int localX = 0; localX < cell.Size.X; localX++)
                 {
-                    bool rowHasInk = false;
-                    for (int localX = 0; localX < frameSize; localX++)
-                    {
-                        if (sheet.GetPixel(originX + localX, originY + localY).A <= 0.03f)
-                            continue;
-
-                        rowHasInk = true;
-                        break;
-                    }
-
-                    if (!rowHasInk)
+                    if (sheet.GetPixel(cell.Position.X + localX, cell.Position.Y + localY).A <= 0.03f)
                         continue;
 
-                    bottomExclusive = Mathf.Max(bottomExclusive, localY + 1);
+                    rowHasInk = true;
                     break;
                 }
+
+                if (!rowHasInk)
+                    continue;
+
+                bottomExclusive = Mathf.Max(bottomExclusive, localY + 1);
+                break;
             }
         }
 
@@ -1666,31 +1813,23 @@ public sealed class SpriteAnimationSet
 
         strip.Convert(Image.Format.Rgba8);
         ImageTexture texture = ImageTexture.CreateFromImage(strip);
-        int frameHeight = strip.GetHeight();
-        for (int i = 0; i < frameCount; i++)
+        IReadOnlyList<Rect2I> cells = SpriteSheetSlicer.CalculateCells(
+            strip.GetSize(),
+            new SpriteSheetGridSpec(
+                new Vector2I(frameWidth, strip.GetHeight()),
+                Vector2I.Zero,
+                Vector2I.Zero,
+                frameCount,
+                1
+            )
+        );
+        foreach (Rect2I source in cells)
         {
-            Rect2I source = new(i * frameWidth, 0, frameWidth, frameHeight);
-            if (IsTransparentFrame(strip, source))
+            if (!SpriteSheetSlicer.HasVisiblePixels(strip, source))
                 continue;
 
             frames.Add(new SpriteFrame(texture, new Rect2(source.Position, source.Size), displaySize));
         }
-    }
-
-    private static bool IsTransparentFrame(Image image, Rect2I source)
-    {
-        int xMax = Mathf.Min(image.GetWidth(), source.End.X);
-        int yMax = Mathf.Min(image.GetHeight(), source.End.Y);
-        for (int y = source.Position.Y; y < yMax; y++)
-        {
-            for (int x = source.Position.X; x < xMax; x++)
-            {
-                if (image.GetPixel(x, y).A > 0.03f)
-                    return false;
-            }
-        }
-
-        return true;
     }
 
     private static string GameCreatorPlayerPath()
@@ -1739,18 +1878,15 @@ public sealed class SpriteAnimationSet
 
     private static SpriteFrame[] SliceFrames(SpriteFrame[] frames, AnimationFrameRange range, bool pingPong)
     {
+        if (frames.Length == 0)
+            return [];
+
         int start = Mathf.Min(range.Start, range.End);
         int end = Mathf.Max(range.Start, range.End);
-        SpriteFrame[] forward = SliceFrames(frames, start, end - start + 1);
-        if (!pingPong || forward.Length <= 1)
-            return forward;
-
-        SpriteFrame[] expanded = new SpriteFrame[forward.Length * 2 - 1];
-        Array.Copy(forward, expanded, forward.Length);
-        for (int i = 1; i < forward.Length; i++)
-            expanded[forward.Length + i - 1] = forward[forward.Length - 1 - i];
-
-        return expanded;
+        start = Mathf.Clamp(start, 0, frames.Length - 1);
+        end = Mathf.Clamp(end, start, frames.Length - 1);
+        AnimationClipDefinition clip = AnimationClipDefinition.FromRange("Runtime range", start, end, pingPong);
+        return clip.Resolve(frames);
     }
 
     private static Rect2[] DetectBlobFrames(

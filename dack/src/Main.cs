@@ -9,6 +9,7 @@ namespace Dack;
 
 public partial class Main : Control
 {
+    private Theme _editorTheme = null!;
     private readonly List<ActorView> _actors = [];
     private readonly DackUiState _uiState = new();
     private readonly RandomNumberGenerator _enemyPlacementRandom = new();
@@ -103,6 +104,16 @@ public partial class Main : Control
     private Label _floatingInspectorTitle = null!;
     private bool _floatingInspectorDragging;
     private Vector2 _floatingInspectorDragOffset;
+    private PopupPanel _catBehaviorPopup = null!;
+    private Label _catBehaviorName = null!;
+    private OptionButton _catTargetPicker = null!;
+    private SpinBox _catLaserDistance = null!;
+    private SpinBox _catLaserAngle = null!;
+    private CheckBox _catBashTextCheck = null!;
+    private CheckBox _catTextAwareCheck = null!;
+    private CheckBox _catWanderCheck = null!;
+    private CheckBox _catNapCheck = null!;
+    private bool _updatingCatBehavior;
     private Label _attributeText = null!;
     private HSlider _speedSlider = null!;
     private HSlider _thicknessSlider = null!;
@@ -145,6 +156,7 @@ public partial class Main : Control
         "Dig",
         "Shoot",
         "Punch",
+        "Pounce",
         "Hurt",
         "Death",
         "Special"
@@ -164,6 +176,12 @@ public partial class Main : Control
     private Vector2 _playerPosition;
     private Vector2 _playerVelocity;
     private bool _playerOnGround;
+    private readonly Dictionary<WorldObject, RollingBarrelState> _rollingBarrelStates = [];
+    private sealed class RollingBarrelState(Vector2 position, Vector2 velocity)
+    {
+        public Vector2 Position { get; set; } = position;
+        public Vector2 Velocity { get; set; } = velocity;
+    }
     private bool _platformerSafetyFloor = true;
     private bool _textTerrainEnabled = true;
     private bool _textDestructionEnabled = true;
@@ -177,6 +195,25 @@ public partial class Main : Control
     private int _singleMonitorScreen;
     private int _editorMonitorScreen;
     private int _playfieldMonitorScreen;
+    private readonly DesktopOverlayHost _desktopOverlayHost = new();
+    private DesktopOverlaySurface? _desktopOverlaySurface;
+    private WindowsGlobalHotkeyService? _globalHotkeys;
+    private bool _desktopOverlayActive;
+    private bool _overlayWorkspaceWasVisible;
+    private bool _overlayBossWasVisible;
+    private bool _overlayBossModeWasActive;
+    private bool _overlayLaunchWasVisible;
+    private bool _overlayLaunchWasActive;
+    private bool _overlayCockpitWindowWasVisible;
+    private bool _overlayWorkshopWasVisible;
+    private bool _overlayInteractionMode;
+    private double _overlayInteractionSecondsRemaining;
+    private ActorView? _overlayPreviousSelectedActor;
+    private const double OverlayInteractionTimeoutSeconds = 20.0;
+    private bool _liveRefreshInProgress;
+    private int _liveRefreshCaptureDelayFrames;
+    private CapturedPageFrame? _liveRefreshCandidate;
+    private ConfirmationDialog? _liveRefreshDialog;
 
     private const int FileOpenCommand = 1;
     private const int FileSaveCommand = 2;
@@ -185,6 +222,7 @@ public partial class Main : Control
     private const int FileSnapshotHistoryCommand = 5;
     private const int FileDesktopCommand = 6;
     private const int FileSnapshotWorkshopCommand = 7;
+    private const int FileRefreshLiveSourceCommand = 8;
     private const int TransportRunCommand = 1;
     private const int TransportFreezeCommand = 2;
     private const int TransportStopCommand = 3;
@@ -201,6 +239,9 @@ public partial class Main : Control
     private double _deathTestSeconds;
     private double _shootAnimSeconds;
     private double _punchPreviewSeconds;
+    private ActorView? _motionPreviewActor;
+    private double _motionPreviewSeconds;
+    private ActorMotionState _motionPreviewReturnState = ActorMotionState.Idle;
     private double _contactInvulnerabilitySeconds;
     private double _hazardArmDelaySeconds;
     private int _platformerScore;
@@ -223,9 +264,27 @@ public partial class Main : Control
 
     public override void _Ready()
     {
+        if (FoundationFixtureAudit.IsRequested())
+        {
+            try
+            {
+                FoundationFixtureAudit.Run();
+                GetTree().Quit(0);
+            }
+            catch (Exception exception)
+            {
+                GD.PushError(exception.ToString());
+                GetTree().Quit(1);
+            }
+            return;
+        }
+
+        _editorTheme = DackUiTheme.Create();
+        Theme = _editorTheme;
         EnsureInputActions();
         BuildInterface();
         CreateActors();
+        InitializeGlobalHotkeys();
         SyncEditorModeToScene();
         _playfield.Resized += OnPlayfieldResized;
         SelectActor(_actors[0]);
@@ -236,9 +295,18 @@ public partial class Main : Control
 
     public override void _Process(double delta)
     {
+        ProcessGlobalHotkeys();
+        ProcessLiveSourceRefresh();
+        if (_overlayInteractionMode)
+        {
+            _overlayInteractionSecondsRemaining -= delta;
+            if (_overlayInteractionSecondsRemaining <= 0)
+                EndOverlayInteraction("Interaction timed out; the live desktop is click-through again.");
+        }
         _elapsed += delta;
         _playfield.ElapsedSeconds = (float)_elapsed;
         UpdateLaunchScreen((float)delta);
+        UpdateActorMotionPreview(delta);
         if (_dualMonitorLayout && DisplayServer.GetScreenCount() < 2)
             DisableDualMonitorLayout("Second monitor disconnected; returned to the single-monitor layout.");
         if (_cockpitHiddenForDrag && !Input.IsMouseButtonPressed(MouseButton.Left))
@@ -265,6 +333,7 @@ public partial class Main : Control
 
             if (!_editorMode)
             {
+                UpdateRollingBarrels((float)delta);
                 UpdateEnemies((float)delta);
                 UpdateEnemyShots((float)delta);
             }
@@ -273,6 +342,14 @@ public partial class Main : Control
         }
 
         RefreshPlatformerHud();
+    }
+
+    public override void _ExitTree()
+    {
+        if (_desktopOverlayHost.IsActive)
+            _desktopOverlayHost.Restore(GetWindow());
+        _globalHotkeys?.Dispose();
+        _globalHotkeys = null;
     }
 
     public override void _UnhandledKeyInput(InputEvent @event)
@@ -284,8 +361,22 @@ public partial class Main : Control
             && key.AltPressed
             && key.Keycode == Key.B)
         {
-            DismissLaunchScreen();
-            ToggleBossMode();
+            // RegisterHotKey owns this chord while available. Handling it here
+            // as well would turn Boss mode on and immediately back off.
+            if (_globalHotkeys?.IsActive != true)
+            {
+                DismissLaunchScreen();
+                ToggleBossMode();
+            }
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey interactionKey
+                 && interactionKey.Pressed
+                 && !interactionKey.Echo
+                 && interactionKey.Keycode == Key.Escape
+                 && _overlayInteractionMode)
+        {
+            EndOverlayInteraction("Interaction released with Esc; the live desktop is click-through again.");
             GetViewport().SetInputAsHandled();
         }
         else if (@event is InputEventKey resetKey
@@ -358,7 +449,7 @@ public partial class Main : Control
         {
             CustomMinimumSize = new Vector2(0, 62)
         };
-        header.AddThemeStyleboxOverride("panel", FlatStyle("#202A34"));
+        header.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Chrome.ToHtml(), "#425261", 0, 0));
         header.Visible = false;
         _workspace.AddChild(header);
 
@@ -370,9 +461,9 @@ public partial class Main : Control
         Label title = new()
         {
             Text = "DACK  //  LIVE SPRITE LAB",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ThemeTypeVariation = "DackChromeHeading"
         };
-        title.AddThemeColorOverride("font_color", new Color("#F7F5EF"));
         title.AddThemeFontSizeOverride("font_size", 22);
         headerRow.AddChild(title);
 
@@ -436,13 +527,14 @@ public partial class Main : Control
         BuildPlaysetToolbar();
         BuildCockpit();
         BuildFloatingInspector();
+        BuildCatBehaviorPopup();
         BuildPlatformerHud();
         BuildLaunchScreen();
 
         _sidebar = new PanelContainer();
         _sidebar.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _sidebar.SizeFlagsVertical = SizeFlags.ExpandFill;
-        _sidebar.AddThemeStyleboxOverride("panel", FlatStyle("#F2EFE8", 0));
+        _sidebar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#F2EFE8", "#C8D0D6", 0, 1));
         body.AddChild(_sidebar);
 
         MarginContainer sidebarMargin = Margins(18, 14, 18, 14);
@@ -465,6 +557,7 @@ public partial class Main : Control
         spriteEditorTop.AddChild(spriteEditorTitle);
 
         Button closeSpriteEditor = Button("Ã—");
+        closeSpriteEditor.ThemeTypeVariation = "DackDangerButton";
         closeSpriteEditor.TooltipText = "Close Sprite / Animation Editor";
         closeSpriteEditor.CustomMinimumSize = new Vector2(42, 34);
         closeSpriteEditor.Pressed += CloseSpritePanel;
@@ -1409,9 +1502,10 @@ public partial class Main : Control
         {
             Position = new Vector2(24, 24),
             Size = new Vector2(1160, 520),
-            MouseFilter = MouseFilterEnum.Stop
+            MouseFilter = MouseFilterEnum.Stop,
+            Theme = _editorTheme
         };
-        _cockpit.AddThemeStyleboxOverride("panel", FlatStyle("#202A34", 10));
+        _cockpit.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Chrome.ToHtml(), "#506271", 10, 1, 8));
         _playfield.AddChild(_cockpit);
 
         MarginContainer margin = Margins(16, 14, 16, 14);
@@ -1426,10 +1520,9 @@ public partial class Main : Control
         Label title = new()
         {
             Text = "DACK COCKPIT  //  PLAY  BUILD  UNDERSTAND",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ThemeTypeVariation = "DackChromeHeading"
         };
-        title.AddThemeColorOverride("font_color", new Color("#F7F5EF"));
-        title.AddThemeFontSizeOverride("font_size", 18);
         top.AddChild(title);
 
         _cockpitStatus = new Label
@@ -1442,6 +1535,7 @@ public partial class Main : Control
         top.AddChild(_cockpitStatus);
 
         Button close = Button("Ã—");
+        close.ThemeTypeVariation = "DackDangerButton";
         close.TooltipText = "Close Cockpit (Esc)";
         close.CustomMinimumSize = new Vector2(36, 34);
         close.Pressed += ToggleCockpit;
@@ -1510,7 +1604,7 @@ public partial class Main : Control
             MouseFilter = MouseFilterEnum.Stop,
             ZIndex = 120
         };
-        _floatingInspector.AddThemeStyleboxOverride("panel", FlatStyle("#F7F5EF", 10));
+        _floatingInspector.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Paper.ToHtml(), "#AEB8C0", 10, 1, 7));
         AddChild(_floatingInspector);
 
         VBoxContainer root = new();
@@ -1523,7 +1617,7 @@ public partial class Main : Control
             MouseFilter = MouseFilterEnum.Stop,
             MouseDefaultCursorShape = CursorShape.Move
         };
-        titleBar.AddThemeStyleboxOverride("panel", FlatStyle("#202A34", 8));
+        titleBar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Chrome.ToHtml(), "#506271", 8, 1));
         titleBar.GuiInput += OnFloatingInspectorTitleInput;
         root.AddChild(titleBar);
 
@@ -1535,13 +1629,14 @@ public partial class Main : Control
         {
             Text = "CARD INSTANCE INSPECTOR",
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            ThemeTypeVariation = "DackChromeHeading"
         };
-        _floatingInspectorTitle.AddThemeColorOverride("font_color", new Color("#F7F5EF"));
         _floatingInspectorTitle.AddThemeFontSizeOverride("font_size", 14);
         titleRow.AddChild(_floatingInspectorTitle);
 
         Button close = Button("×");
+        close.ThemeTypeVariation = "DackDangerButton";
         close.TooltipText = "Close Inspector (Esc)";
         close.CustomMinimumSize = new Vector2(38, 32);
         close.Pressed += CloseFloatingInspector;
@@ -1641,6 +1736,7 @@ public partial class Main : Control
         filePopup.AddItem("Save Level", FileSaveCommand);
         filePopup.AddItem("Save Snapshot", FileSnapshotCommand);
         filePopup.AddItem("Open Snapshot Workshop…", FileSnapshotWorkshopCommand);
+        filePopup.AddItem("Refresh Live Source (Ctrl+Alt+R)", FileRefreshLiveSourceCommand);
         filePopup.AddItem("Reset Working Clone (R in Play)", FileResetCommand);
         filePopup.AddSeparator();
         filePopup.AddItem("Snapshot History", FileSnapshotHistoryCommand);
@@ -1663,6 +1759,7 @@ public partial class Main : Control
         viewPopup.AddItem("Toggle Sprite Pad", 2);
         viewPopup.AddItem("Toggle Playset Toolbar (F1)", 3);
         viewPopup.AddItem("Boss Key (Ctrl+Alt+B)", 4);
+        viewPopup.AddItem("Desktop Toy Overlay (Ctrl+Alt+O)", 5);
         viewPopup.IdPressed += id =>
         {
             switch ((int)id)
@@ -1678,6 +1775,9 @@ public partial class Main : Control
                     break;
                 case 4:
                     ToggleBossMode();
+                    break;
+                case 5:
+                    ToggleDesktopOverlay();
                     break;
             }
         };
@@ -1701,6 +1801,9 @@ public partial class Main : Control
                 break;
             case FileSnapshotWorkshopCommand:
                 OpenSnapshotWorkshop();
+                break;
+            case FileRefreshLiveSourceCommand:
+                RequestLiveSourceRefresh();
                 break;
             case FileResetCommand:
                 ConfirmSessionAction("Reset working clone", "Restore the captured Snapshot and reset the active game?", ResetSession);
@@ -1791,7 +1894,7 @@ public partial class Main : Control
     private Control BuildTransportBar()
     {
         PanelContainer bar = new();
-        bar.AddThemeStyleboxOverride("panel", FlatStyle("#293641", 6));
+        bar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.ChromeRaised.ToHtml(), "#506271", 6, 1));
 
         MarginContainer margin = Margins(8, 6, 8, 6);
         bar.AddChild(margin);
@@ -2780,6 +2883,7 @@ public partial class Main : Control
         Card("player-character", "tgc-player", "TGC Player", "Imported platformer body", "Human-scale platformer strip used to test editable animation labels.", "Platformer", "The Game Creator's Pack", "User-owned license", "Project-cleared", "Apply", "side-view", "shooter", "animated"),
         Card("player-character", "8-bit-dungeon-runner", "Dungeon Runner", "8-bit climber / rope scout", "Idle, Run, Fall, Rope, and two-frame Climb animation.", "Platformer", "Jamie Cross dungeon tiles", "CC0", "Hub-safe", "Apply", "climb", "8-bit", "animated"),
         Card("player-character", "knight-player", "Knight", "Melee / shield platformer", "Idle, Run, Jump/Fall, Roll, Attack, Shield, and Death strips.", "Platformer", "Knight asset pack", "License recorded", "Project-cleared", "Apply", "melee", "shield", "animated"),
+        Card("player-character", "mattz-cat-free", "Desk Cat", "Ambient companion / laser chaser", "Idle, Walk, Run, Paw/Attack, Hurt, Jump, and pounce-ready Running Jump strips. Built-in playable actor; source art is not exportable as an asset.", "Ambient / Desk Pets", "Mattz Art — Cat 2D Pixel Art", "Game-project use; modification allowed; no redistribution as an asset; no NFT", "Built-in / compiled games; no asset export", "Apply", "ambient", "cat", "pet", "pounce", "laser-chase", "animated"),
         Card("player-character", "battle-fleet-red-ship-01", "Battle Ship Player", "Overhead / space pilot", "Heading-bin ship frames for Combat, space, and Lunar Lander experiments.", "Overhead", "Legacy Collection", "License recorded", "Review on export", "Apply", "space", "vehicle", "heading-frames")
     ];
 
@@ -2812,7 +2916,8 @@ public partial class Main : Control
         Card("world-object", "ramp", "Ramp", "Static angled platform", "Standable paragraph-slant surface for Donkey Kong-style layouts.", "Traversal", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "platform", "angled"),
         Card("world-object", "slide", "Slide", "Downhill acceleration", "Pushes actors toward the lower endpoint.", "Motion", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "downhill", "motion"),
         Card("world-object", "conveyor", "Conveyor", "Powered reversible surface", "Strong directional surface with editable speed and direction.", "Motion", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "powered", "reversible"),
-        Card("world-object", "elevator", "Elevator", "Moving platform", "Editable travel range, direction, phase, and speed.", "Motion", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "moving-platform", "range")
+        Card("world-object", "elevator", "Elevator", "Moving platform", "Editable travel range, direction, phase, and speed.", "Motion", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "moving-platform", "range"),
+        Card("world-object", "rolling-barrel", "Rolling Barrel", "Gravity-driven rolling hazard", "Rolls under its own momentum, follows slopes, and falls through gaps.", "Hazards", "DACK procedural object", "Project-owned", "Hub-safe", "Place", "gravity", "rolling")
     ];
 
     private static CardDefinition[] MarkerCardDefinitions() =>
@@ -2941,6 +3046,7 @@ public partial class Main : Control
             "slide" => WorldObjectKind.Slide,
             "conveyor" => WorldObjectKind.Conveyor,
             "elevator" => WorldObjectKind.Elevator,
+            "rolling-barrel" => WorldObjectKind.RollingBarrel,
             "start" => WorldObjectKind.StartPoint,
             "checkpoint" => WorldObjectKind.Checkpoint,
             "goal" => WorldObjectKind.GoalPoint,
@@ -3296,6 +3402,15 @@ public partial class Main : Control
                 );
                 LoadKnightEditorDefaults();
                 break;
+            case "mattz-cat-free":
+                SetPlayerCharacter(
+                    "Desk Cat",
+                    SpriteAnimationSet.TryLoadMattzCat(),
+                    "Mattz Art Desk Cat applied. The installed actor supports idle, walk/run, jump, paw/attack, hurt, and a pounce-ready Running Jump sequence. Gameplay settings are editable; bundled source frames and art export remain locked by the asset policy.",
+                    "mattz-cat-free"
+                );
+                LoadMattzCatEditorDefaults();
+                break;
             case "battle-fleet-red-ship-01":
                 SetPlayerCharacter(
                     "Battle Ship 01",
@@ -3309,6 +3424,11 @@ public partial class Main : Control
                     _inspectorText.Text = $"Unknown player card: {cardId}";
                 return;
         }
+
+        // Tiny desk-pet artwork needs a larger integer-friendly presentation
+        // than human-sized platformer cards for its face and tail to read.
+        _actorSizeMultiplier = cardId == "mattz-cat-free" ? 4f : 2f;
+        ApplyActorScale();
 
         if (dropPosition.HasValue)
             PlacePlayerFromCardDrop(dropPosition.Value);
@@ -3675,7 +3795,7 @@ public partial class Main : Control
             Position = new Vector2(16, 42),
             MouseFilter = MouseFilterEnum.Stop
         };
-        _playsetToolbar.AddThemeStyleboxOverride("panel", FlatStyle("#F7F5EF", 6));
+        _playsetToolbar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Paper.ToHtml(), "#AEB8C0", 7, 1, 5));
         _playfield.AddChild(_playsetToolbar);
 
         MarginContainer margin = Margins(8, 8, 8, 8);
@@ -3907,7 +4027,212 @@ public partial class Main : Control
     private void InspectActor(ActorView actor)
     {
         SelectActor(actor);
+        if (IsDeskCat(actor))
+        {
+            ShowCatBehaviorPopup(actor, GetViewport().GetMousePosition());
+            return;
+        }
         ShowFloatingInspector($"{(actor.IsPlayable ? "Player" : "Enemy")} Card: {actor.ActorName}", GetViewport().GetMousePosition(), actorContext: true);
+    }
+
+    private static bool IsDeskCat(ActorView actor)
+        => actor.AnimationSourceId.Equals("mattz-cat-free", StringComparison.OrdinalIgnoreCase);
+
+    private void BuildCatBehaviorPopup()
+    {
+        _catBehaviorPopup = new PopupPanel
+        {
+            Size = new Vector2I(360, 585),
+            TransparentBg = true,
+            Unresizable = true
+        };
+        _catBehaviorPopup.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#F6C9A8", "#8C5A50", 12, 2, 8));
+        AddChild(_catBehaviorPopup);
+
+        MarginContainer margin = Margins(14, 12, 14, 14);
+        _catBehaviorPopup.AddChild(margin);
+        VBoxContainer root = new();
+        root.AddThemeConstantOverride("separation", 8);
+        margin.AddChild(root);
+
+        HBoxContainer header = new();
+        header.AddThemeConstantOverride("separation", 10);
+        root.AddChild(header);
+        Texture2D? atlas = GD.Load<Texture2D>("res://assets/third_party/toffeecraft-cat-ui/cat-ui-free.png");
+        if (atlas is not null)
+        {
+            AtlasTexture face = new() { Atlas = atlas, Region = new Rect2(0, 32, 32, 32) };
+            TextureRect icon = new()
+            {
+                Texture = face,
+                CustomMinimumSize = new Vector2(48, 48),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                TextureFilter = CanvasItem.TextureFilterEnum.Nearest
+            };
+            header.AddChild(icon);
+        }
+
+        VBoxContainer heading = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        header.AddChild(heading);
+        _catBehaviorName = new Label { Text = "DESK CAT", ThemeTypeVariation = "DackChromeHeading" };
+        _catBehaviorName.AddThemeColorOverride("font_color", new Color("#533B3A"));
+        _catBehaviorName.AddThemeFontSizeOverride("font_size", 18);
+        heading.AddChild(_catBehaviorName);
+        Label hint = new() { Text = "RIGHT-CLICK BEHAVIOR CARD", ThemeTypeVariation = "DackMutedLabel" };
+        hint.AddThemeColorOverride("font_color", new Color("#765B56"));
+        heading.AddChild(hint);
+
+        root.AddChild(CatMenuLabel("Pointer behavior"));
+        _catTargetPicker = new OptionButton { CustomMinimumSize = new Vector2(0, 36), FocusMode = FocusModeEnum.None };
+        _catTargetPicker.AddItem("Observe", (int)AmbientTargetMode.Observe);
+        _catTargetPicker.AddItem("Watch Pointer", (int)AmbientTargetMode.WatchPointer);
+        _catTargetPicker.AddItem("Chase Pointer", (int)AmbientTargetMode.ChasePointer);
+        _catTargetPicker.AddItem("Laser: Pointer Offset", (int)AmbientTargetMode.LaserPointer);
+        _catTargetPicker.AddItem("Laser: Autonomous", (int)AmbientTargetMode.AutonomousLaser);
+        _catTargetPicker.ItemSelected += index =>
+        {
+            if (_updatingCatBehavior || _selectedActor is null || !IsDeskCat(_selectedActor))
+                return;
+            _selectedActor.AmbientTarget = (AmbientTargetMode)_catTargetPicker.GetItemId((int)index);
+            MarkSessionDirty($"{_selectedActor.ActorName} pointer behavior changed");
+        };
+        root.AddChild(_catTargetPicker);
+
+        _catLaserDistance = new SpinBox
+        {
+            MinValue = 20,
+            MaxValue = 600,
+            Step = 10,
+            Value = 140,
+            Suffix = " px",
+            CustomMinimumSize = new Vector2(105, 34)
+        };
+        _catLaserAngle = new SpinBox
+        {
+            MinValue = -180,
+            MaxValue = 180,
+            Step = 5,
+            Value = -25,
+            Suffix = "°",
+            CustomMinimumSize = new Vector2(105, 34)
+        };
+        _catLaserDistance.ValueChanged += value => SetCatLaserValue("laser offset distance", actor => actor.LaserOffsetDistance = (float)value);
+        _catLaserAngle.ValueChanged += value => SetCatLaserValue("laser offset direction", actor => actor.LaserOffsetAngleDegrees = (float)value);
+        HBoxContainer laserControls = new();
+        laserControls.AddThemeConstantOverride("separation", 8);
+        laserControls.AddChild(CatMenuLabel("Offset"));
+        laserControls.AddChild(_catLaserDistance);
+        laserControls.AddChild(CatMenuLabel("Angle"));
+        laserControls.AddChild(_catLaserAngle);
+        root.AddChild(laserControls);
+
+        _catBashTextCheck = CatMenuCheck("Bash letters and words");
+        _catTextAwareCheck = CatMenuCheck("Use frozen text surfaces");
+        _catWanderCheck = CatMenuCheck("Wander when idle");
+        _catNapCheck = CatMenuCheck("Nap when idle");
+        _catBashTextCheck.Toggled += enabled => SetCatBehaviorFlag("bash text", actor => actor.BashText = enabled);
+        _catTextAwareCheck.Toggled += enabled => SetCatBehaviorFlag("text-aware locomotion", actor => actor.TextAware = enabled);
+        _catWanderCheck.Toggled += enabled => SetCatBehaviorFlag("idle wandering", actor => actor.WanderWhenIdle = enabled);
+        _catNapCheck.Toggled += enabled => SetCatBehaviorFlag("idle naps", actor => actor.NapWhenIdle = enabled);
+        root.AddChild(_catBashTextCheck);
+        root.AddChild(_catTextAwareCheck);
+        root.AddChild(_catWanderCheck);
+        root.AddChild(_catNapCheck);
+
+        Label note = new()
+        {
+            Text = "These choices are stored on this cat instance. Offset angle uses screen direction: 0° right, 90° down. Text-aware jumping and climbing will bind to the frozen desktop semantic map.",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            ThemeTypeVariation = "DackMutedLabel"
+        };
+        note.AddThemeColorOverride("font_color", new Color("#765B56"));
+        root.AddChild(note);
+
+        Button pounce = Button("Preview Pounce!");
+        pounce.Pressed += PreviewSelectedCatPounce;
+        Button fullCard = Button("Open Full Card");
+        fullCard.Pressed += () =>
+        {
+            _catBehaviorPopup.Hide();
+            ShowFloatingInspector($"{(_selectedActor.IsPlayable ? "Player" : "Actor")} Card: {_selectedActor.ActorName}", GetViewport().GetMousePosition(), actorContext: true);
+        };
+        root.AddChild(ButtonRow(pounce, fullCard));
+    }
+
+    private static Label CatMenuLabel(string text)
+    {
+        Label label = new() { Text = text, ThemeTypeVariation = "DackMutedLabel" };
+        label.AddThemeColorOverride("font_color", new Color("#765B56"));
+        return label;
+    }
+
+    private static CheckBox CatMenuCheck(string text)
+    {
+        CheckBox check = new() { Text = text, FocusMode = FocusModeEnum.None };
+        check.AddThemeColorOverride("font_color", new Color("#533B3A"));
+        check.AddThemeColorOverride("font_hover_color", new Color("#2F2323"));
+        return check;
+    }
+
+    private void ShowCatBehaviorPopup(ActorView actor, Vector2 requestedPosition)
+    {
+        if (!_editorMode && !_overlayInteractionMode)
+            return;
+        _updatingCatBehavior = true;
+        _catBehaviorName.Text = actor.ActorName.ToUpperInvariant();
+        _catTargetPicker.Select(Mathf.Clamp((int)actor.AmbientTarget, 0, _catTargetPicker.ItemCount - 1));
+        _catLaserDistance.Value = actor.LaserOffsetDistance;
+        _catLaserAngle.Value = actor.LaserOffsetAngleDegrees;
+        _catBashTextCheck.ButtonPressed = actor.BashText;
+        _catTextAwareCheck.ButtonPressed = actor.TextAware;
+        _catWanderCheck.ButtonPressed = actor.WanderWhenIdle;
+        _catNapCheck.ButtonPressed = actor.NapWhenIdle;
+        _updatingCatBehavior = false;
+
+        Vector2I size = _catBehaviorPopup.Size;
+        Vector2 viewport = GetViewportRect().Size;
+        int x = Mathf.RoundToInt(Mathf.Clamp(requestedPosition.X + 12f, 8f, Mathf.Max(8f, viewport.X - size.X - 8f)));
+        int y = Mathf.RoundToInt(Mathf.Clamp(requestedPosition.Y + 8f, 8f, Mathf.Max(8f, viewport.Y - size.Y - 8f)));
+        _catBehaviorPopup.Popup(new Rect2I(x, y, size.X, size.Y));
+    }
+
+    private void SetCatBehaviorFlag(string label, Action<ActorView> setter)
+    {
+        if (_updatingCatBehavior || _selectedActor is null || !IsDeskCat(_selectedActor))
+            return;
+        setter(_selectedActor);
+        MarkSessionDirty($"{_selectedActor.ActorName} {label} changed");
+    }
+
+    private void SetCatLaserValue(string label, Action<ActorView> setter)
+    {
+        if (_updatingCatBehavior || _selectedActor is null || !IsDeskCat(_selectedActor))
+            return;
+        setter(_selectedActor);
+        MarkSessionDirty($"{_selectedActor.ActorName} {label} changed");
+    }
+
+    private void PreviewSelectedCatPounce()
+    {
+        if (_selectedActor is null || !IsDeskCat(_selectedActor))
+            return;
+        _motionPreviewActor = _selectedActor;
+        _motionPreviewReturnState = ActorMotionState.Idle;
+        _motionPreviewSeconds = 0.55;
+        _selectedActor.MotionState = ActorMotionState.Pounce;
+        _catBehaviorPopup.Hide();
+    }
+
+    private void UpdateActorMotionPreview(double delta)
+    {
+        if (_motionPreviewActor is null || _motionPreviewSeconds <= 0)
+            return;
+        _motionPreviewSeconds -= delta;
+        if (_motionPreviewSeconds > 0)
+            return;
+        _motionPreviewActor.MotionState = _motionPreviewReturnState;
+        _motionPreviewActor = null;
     }
 
     private void RenameSelectedCharacter(string name)
@@ -3952,6 +4277,9 @@ public partial class Main : Control
             case "knight-player":
                 LoadKnightEditorDefaults();
                 break;
+            case "mattz-cat-free":
+                LoadMattzCatEditorDefaults();
+                break;
             case "sunny-dragon-fly":
                 LoadSunnyDragonEditorDefaults();
                 break;
@@ -3984,6 +4312,8 @@ public partial class Main : Control
         string name = actorName.ToLowerInvariant();
         if (name.Contains("knight"))
             return "knight-player";
+        if (name.Contains("desk cat") || name.Contains("mattz"))
+            return "mattz-cat-free";
         if (name.Contains("sunny") || name.Contains("dragon"))
             return "sunny-dragon-fly";
         if (name.Contains("orange"))
@@ -4020,6 +4350,7 @@ public partial class Main : Control
         _player.ActorName = actorName;
         _player.AnimationSet = animationSet;
         _player.AnimationSourceId = string.IsNullOrWhiteSpace(animationSourceId) ? _animationEditorSourceId : animationSourceId;
+        _player.NativeFacesRight = !_player.AnimationSourceId.Equals("mattz-cat-free", StringComparison.OrdinalIgnoreCase);
         SelectActor(_player);
         _inspectorText.Text = note + "\n\nThis is the seed of the Character Picker: choose a source, preview action labels, then edit/fine-tune clips.";
         RefreshMotionText();
@@ -4270,6 +4601,35 @@ public partial class Main : Control
         AddTgcClipRow("Death", Mathf.Min(81, maxFrame), Mathf.Min(95, maxFrame), maxFrame);
         TryLoadAnimationClipLabels(showFeedback: false);
         UpdateTgcStripPreview();
+    }
+
+    private void LoadMattzCatEditorDefaults()
+    {
+        _animationEditorName = "Desk Cat";
+        _animationEditorSource = "assets/third_party/mattz-cat-free/*.png (animation metadata editable; pixels not exportable)";
+        _animationEditorSourceKind = "admitted-third-party-animation-editable-no-art-export";
+        _animationEditorSourceId = "mattz-cat-free";
+        _animationEditorFolder = "mattz-cat-free";
+        _animationEditorFileName = "mattz-cat-free.dackanim.json";
+
+        SpriteFrame[] frames = SpriteAnimationSet.TryLoadMattzCatEditorFrames(out SpriteFrame[] loaded) ? loaded : [];
+        SetAnimationEditorFrames(frames);
+        int maxFrame = Mathf.Max(0, _animationEditorFrameCount - 1);
+        ClearTgcClipRows();
+        AddTgcClipRow("Idle", 0, Mathf.Min(7, maxFrame), maxFrame);
+        AddTgcClipRow("Walk", Mathf.Min(8, maxFrame), Mathf.Min(19, maxFrame), maxFrame);
+        AddTgcClipRow("Run", Mathf.Min(20, maxFrame), Mathf.Min(27, maxFrame), maxFrame);
+        AddTgcClipRow("Paw / Attack", Mathf.Min(28, maxFrame), Mathf.Min(35, maxFrame), maxFrame);
+        AddTgcClipRow("Hurt", Mathf.Min(36, maxFrame), Mathf.Min(39, maxFrame), maxFrame);
+        AddTgcClipRow("Jump Up", Mathf.Min(40, maxFrame), Mathf.Min(42, maxFrame), maxFrame);
+        AddTgcClipRow("Jump Down", Mathf.Min(40, maxFrame), Mathf.Min(42, maxFrame), maxFrame);
+        AddTgcClipRow("Pounce", Mathf.Min(43, maxFrame), Mathf.Min(45, maxFrame), maxFrame);
+        TryLoadAnimationClipLabels(showFeedback: false);
+        UpdateTgcStripPreview();
+        if (_inspectorText is not null)
+        {
+            _inspectorText.Text = "Desk Cat animation metadata is editable: tune labels, endpoints, exact sequences, timing behavior, ping-pong, and events, then save the DACK animation manifest. Pixel editing and loose-frame/art export remain disabled for the bundled copy.";
+        }
     }
 
     private void LoadStickmanEditorDefaults()
@@ -4619,6 +4979,13 @@ public partial class Main : Control
                 break;
         }
 
+        if (animationSet is not null)
+        {
+            Dictionary<ActorMotionState, AnimationClipDefinition> overrides = BuildEditorClipOverrides();
+            if (overrides.Count > 0)
+                animationSet = animationSet.WithClipOverrides(_animationEditorFrames, overrides);
+        }
+
         string note = $"{_animationEditorName} labels applied.\n\n"
             + $"Idle {idle.Start}-{idle.End}; Run {run.Start}-{run.End}; Jump-up {jumpUp.Start}-{jumpUp.End}; Jump-down {jumpDown.Start}-{jumpDown.End}; Fall {fall.Start}-{fall.End}; Run-shoot/attack {runShoot.Start}-{runShoot.End}; Jump-shoot/attack {jumpShoot.Start}-{jumpShoot.End}; Roll {roll.Start}-{roll.End}; Shield {shield.Start}-{shield.End}; Death {death.Start}-{death.End}.\n\n"
             + "Run Shoot and Jump Shoot now bind while firing. Death can be tested from the strip editor. PingPong turns short ranges into forward/back sequences.";
@@ -4627,6 +4994,48 @@ public partial class Main : Control
             SetSelectedEnemyAnimation(_animationEditorName, animationSet, note, _animationEditorSourceId);
         else
             SetPlayerCharacter(_animationEditorName, animationSet, note, _animationEditorSourceId);
+    }
+
+    private Dictionary<ActorMotionState, AnimationClipDefinition> BuildEditorClipOverrides()
+    {
+        Dictionary<ActorMotionState, AnimationClipDefinition> overrides = [];
+        AddEditorClipOverride(overrides, ActorMotionState.Idle, "idle");
+        AddEditorClipOverride(overrides, ActorMotionState.Run, "run", "walk");
+        AddEditorClipOverride(overrides, ActorMotionState.JumpUp, "jump up", "jump", "rise");
+        AddEditorClipOverride(overrides, ActorMotionState.JumpDown, "jump down", "land");
+        AddEditorClipOverride(overrides, ActorMotionState.Fall, "fall", "falling");
+        AddEditorClipOverride(overrides, ActorMotionState.RunShoot, "run shoot", "run shooting", "attack / melee", "paw / attack", "attack", "melee", "punch");
+        AddEditorClipOverride(overrides, ActorMotionState.JumpShoot, "jump shoot", "air shoot", "jump shooting");
+        AddEditorClipOverride(overrides, ActorMotionState.Pounce, "pounce", "pounce / running jump", "running jump");
+        AddEditorClipOverride(overrides, ActorMotionState.Crawl, "walk", "ambient walk", "crawl");
+        AddEditorClipOverride(overrides, ActorMotionState.Hurt, "hurt", "hit", "damage");
+        AddEditorClipOverride(overrides, ActorMotionState.Roll, "roll / crawl", "roll", "crawl", "dodge");
+        AddEditorClipOverride(overrides, ActorMotionState.Shield, "shield", "block", "defend");
+        AddEditorClipOverride(overrides, ActorMotionState.Death, "death", "die");
+
+        if (overrides.TryGetValue(ActorMotionState.RunShoot, out AnimationClipDefinition? attack))
+            overrides[ActorMotionState.Punch] = attack;
+        if (!overrides.ContainsKey(ActorMotionState.Crawl)
+            && overrides.TryGetValue(ActorMotionState.Roll, out AnimationClipDefinition? crawl))
+            overrides[ActorMotionState.Crawl] = crawl;
+        return overrides;
+    }
+
+    private void AddEditorClipOverride(
+        Dictionary<ActorMotionState, AnimationClipDefinition> overrides,
+        ActorMotionState state,
+        params string[] names)
+    {
+        TgcClipRow? row = FindTgcClipRow(names);
+        if (row is null
+            || IsUnavailableClipRow(row)
+            || (string.IsNullOrWhiteSpace(row.Sequence.Text) && string.IsNullOrWhiteSpace(row.Events.Text)))
+        {
+            return;
+        }
+
+        if (TryBuildClipForRow(row, out AnimationClipDefinition clip, out _, out _))
+            overrides[state] = clip;
     }
 
     private void SetSelectedEnemyAnimation(string actorName, SpriteAnimationSet? animationSet, string note, string animationSourceId)
@@ -4684,6 +5093,7 @@ public partial class Main : Control
             "stickman-v0.1" => SpriteAnimationSet.TryLoadStickman(),
             "8-bit-dungeon-runner" => SpriteAnimationSet.TryLoadDungeonRunner(),
             "knight-player" => SpriteAnimationSet.TryLoadKnight(),
+            "mattz-cat-free" => SpriteAnimationSet.TryLoadMattzCat(),
             "sunny-dragon-fly" => SpriteAnimationSet.TryLoadSunnyDragon(),
             "tgc-player" => SpriteAnimationSet.TryLoadGameCreatorPlayer(),
             "tgc-orange-worker" => SpriteAnimationSet.TryLoadTgcOrangeWorker(),
@@ -4748,12 +5158,27 @@ public partial class Main : Control
         {
             TgcClipRow row = _tgcClipRowModels[i];
             bool unavailable = IsUnavailableClipRow(row);
+            AnimationClipDefinition? clip = null;
+            if (!unavailable)
+            {
+                if (!TryBuildClipForRow(row, out AnimationClipDefinition builtClip, out _, out string validationError))
+                {
+                    _inspectorText.Text = $"Could not save {FocusedClipDisplayName(row)}.\n\n{validationError}";
+                    return;
+                }
+                clip = builtClip;
+            }
             AnimationFrameRange editorRange = unavailable
                 ? new AnimationFrameRange(-1, -1)
                 : EndpointRange(row.Start, row.End);
             AnimationFrameRange internalRange = unavailable
                 ? new AnimationFrameRange(-1, -1)
                 : DisplayToInternalRange(editorRange, numberBase, frameCount);
+            int[] editorSequence = unavailable || string.IsNullOrWhiteSpace(row.Sequence.Text)
+                ? []
+                : row.Sequence.Text.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(int.Parse)
+                    .ToArray();
             labels.Add(new
             {
                 name = string.IsNullOrWhiteSpace(row.Name.Text) ? $"Action {i + 1}" : row.Name.Text.Trim(),
@@ -4765,6 +5190,15 @@ public partial class Main : Control
                 pingPong = row.PingPong.ButtonPressed,
                 strobe = row.Strobe.ButtonPressed,
                 strobeCount = Mathf.Clamp(Mathf.RoundToInt((float)row.StrobeCount.Value), 0, 20),
+                editorSequence,
+                internalSequence = editorSequence.Select(value => value - numberBase).ToArray(),
+                events = clip?.Events.Select(item => new
+                {
+                    sequenceIndex = item.SequenceIndex,
+                    editorPosition = item.SequenceIndex + 1,
+                    kind = item.Kind.ToString(),
+                    payload = item.Payload
+                }).ToArray() ?? [],
                 color = ClipColor(i).ToHtml(false)
             });
         }
@@ -4772,13 +5206,13 @@ public partial class Main : Control
         object manifest = new
         {
             format = "dackanim",
-            version = 1,
+            version = 2,
             sourceName = _animationEditorName,
             sourceId = _animationEditorSourceId,
             source = _animationEditorSource,
             sourceKind = _animationEditorSourceKind,
             frameNumberBase = numberBase,
-            note = "editorStart/editorEnd are the numbers shown in the strip editor; internalStart/internalEnd are zero-based detected frame indices used by playback.",
+            note = "Version 2 preserves old start/end labels and adds optional exact editor/internal sequences plus zero-based timeline event positions. A blank sequence compiles from Start/End and Ping.",
             frames = Enumerable.Range(0, frameCount).Select(index => new
             {
                 index,
@@ -4789,7 +5223,7 @@ public partial class Main : Control
 
         JsonSerializerOptions options = new() { WriteIndented = true };
         File.WriteAllText(outputPath, JsonSerializer.Serialize(manifest, options));
-        _inspectorText.Text = $"{_animationEditorName} animation labels saved.\n\n{outputPath}\n\nThis file records displayed numbers, internal zero-based frame indices, label names, PingPong toggles, and strobe settings.";
+        _inspectorText.Text = $"{_animationEditorName} animation labels saved.\n\n{outputPath}\n\nThis version records exact optional sequences and timeline events while remaining compatible with old Start/End labels.";
     }
 
     private void LoadAnimationClipLabels()
@@ -4831,7 +5265,9 @@ public partial class Main : Control
         int numberBase = Mathf.RoundToInt((float)_tgcNumberBase.Value);
         bool incompatibleFrameNumbers = manifest.labels.Any(label =>
             !label.unavailable
-            && (label.editorStart - numberBase > maxFrame || label.editorEnd - numberBase > maxFrame)
+            && (label.editorStart - numberBase > maxFrame
+                || label.editorEnd - numberBase > maxFrame
+                || label.editorSequence.Any(value => value - numberBase < 0 || value - numberBase > maxFrame))
         );
         if (incompatibleFrameNumbers)
         {
@@ -4857,6 +5293,18 @@ public partial class Main : Control
             row.PingPong.ButtonPressed = label.pingPong;
             row.Strobe.ButtonPressed = label.strobe;
             row.StrobeCount.Value = Mathf.Clamp(label.strobeCount, 0, 20);
+            if (label.editorSequence.Count > 0)
+                row.Sequence.Text = string.Join(",", label.editorSequence);
+            if (label.events.Count > 0)
+            {
+                List<AnimationTimelineEvent> loadedEvents = [];
+                foreach (DackAnimEvent item in label.events)
+                {
+                    if (Enum.TryParse(item.kind, true, out AnimationTimelineEventKind kind))
+                        loadedEvents.Add(new AnimationTimelineEvent(item.sequenceIndex, kind, item.payload));
+                }
+                row.Events.Text = FormatTimelineEvents(loadedEvents);
+            }
             _tgcClipRowModels.Add(row);
             _tgcClipRows.AddChild(row.Row);
         }
@@ -5026,6 +5474,7 @@ public partial class Main : Control
             ActorView actor = _actors[saved.index];
             actor.ActorName = string.IsNullOrWhiteSpace(saved.name) ? actor.ActorName : saved.name;
             actor.AnimationSourceId = string.IsNullOrWhiteSpace(saved.animationSourceId) ? saved.animationSource : saved.animationSourceId;
+            actor.NativeFacesRight = !actor.AnimationSourceId.Equals("mattz-cat-free", StringComparison.OrdinalIgnoreCase);
             actor.Visible = saved.visible || actor.IsPlayable;
             actor.FacingRight = saved.facingRight;
             actor.ManualPlacement = saved.manualPlacement;
@@ -5039,6 +5488,12 @@ public partial class Main : Control
             actor.ActorTint = string.IsNullOrWhiteSpace(saved.tint) ? Colors.White : new Color("#" + saved.tint);
             actor.ActorOpacity = saved.opacity <= 0 ? 1f : Mathf.Clamp(saved.opacity, 0.1f, 1f);
             actor.ShadowEnabled = saved.shadowEnabled;
+            actor.AmbientTarget = Enum.TryParse(saved.ambientTarget, out AmbientTargetMode ambientTarget) ? ambientTarget : AmbientTargetMode.Observe;
+            actor.LaserOffsetDistance = saved.laserOffsetDistance <= 0 ? 140f : Mathf.Clamp(saved.laserOffsetDistance, 20f, 600f);
+            actor.LaserOffsetAngleDegrees = Mathf.Clamp(saved.laserOffsetAngleDegrees, -180f, 180f);
+            actor.BashText = saved.bashText;
+            actor.WanderWhenIdle = saved.wanderWhenIdle;
+            actor.NapWhenIdle = saved.napWhenIdle;
             actor.MotionState = Enum.TryParse(saved.motionState, out ActorMotionState motionState) ? motionState : ActorMotionState.Idle;
             actor.Position = new Vector2(saved.x, saved.y);
             actor.Size = new Vector2(saved.width, saved.height);
@@ -5049,6 +5504,7 @@ public partial class Main : Control
                 "stickman-v0.2" => SpriteAnimationSet.TryLoadStickmanV2(),
                 "8-bit-dungeon-runner" => SpriteAnimationSet.TryLoadDungeonRunner(),
                 "knight-player" => SpriteAnimationSet.TryLoadKnight(),
+                "mattz-cat-free" => SpriteAnimationSet.TryLoadMattzCat(),
                 "sunny-dragon-fly" => SpriteAnimationSet.TryLoadSunnyDragon(),
                 "tgc-player" => SpriteAnimationSet.TryLoadGameCreatorPlayer(),
                 "tgc-orange-worker" => SpriteAnimationSet.TryLoadTgcOrangeWorker(),
@@ -5197,13 +5653,16 @@ public partial class Main : Control
                 continue;
 
             AnimationFrameRange internalRange = DisplayToInternalRange(EndpointRange(row.Start, row.End), numberBase, frameCount);
+            TryBuildClipForRow(row, out AnimationClipDefinition clip, out _, out _);
             labels.Add(new AnimationClipLabel(
                 name,
                 internalRange,
                 ClipColor(i),
                 row.PingPong.ButtonPressed,
                 row.Strobe.ButtonPressed,
-                Mathf.Clamp(Mathf.RoundToInt((float)row.StrobeCount.Value), 0, 20)
+                Mathf.Clamp(Mathf.RoundToInt((float)row.StrobeCount.Value), 0, 20),
+                clip?.FrameSequence,
+                clip?.Events
             ));
         }
 
@@ -5240,9 +5699,13 @@ public partial class Main : Control
 
     private TgcClipRow BuildEditableClipRow(string name, int defaultStart, int defaultEnd, int maxFrame)
     {
-        HBoxContainer row = new();
+        VBoxContainer row = new();
         row.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        row.AddThemeConstantOverride("separation", 6);
+        row.AddThemeConstantOverride("separation", 2);
+        HBoxContainer primaryRow = new();
+        primaryRow.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        primaryRow.AddThemeConstantOverride("separation", 6);
+        row.AddChild(primaryRow);
 
         LineEdit nameEdit = new()
         {
@@ -5254,14 +5717,14 @@ public partial class Main : Control
         nameEdit.AddThemeFontSizeOverride("font_size", 12);
         StyleLightEditorLineEdit(nameEdit);
         nameEdit.TextChanged += _ => UpdateTgcStripPreview();
-        row.AddChild(nameEdit);
+        primaryRow.AddChild(nameEdit);
 
         LineEdit start = ClipEndpointEdit(defaultStart, maxFrame);
         LineEdit end = ClipEndpointEdit(defaultEnd, maxFrame);
         start.TextChanged += text => OnClipEndpointTextChanged(start, end, text, maxFrame);
         end.TextChanged += text => OnClipEndpointTextChanged(end, start, text, maxFrame);
-        row.AddChild(start);
-        row.AddChild(end);
+        primaryRow.AddChild(start);
+        primaryRow.AddChild(end);
 
         CheckBox pingPong = new()
         {
@@ -5272,7 +5735,7 @@ public partial class Main : Control
         };
         StyleLightEditorCheckBox(pingPong);
         pingPong.Pressed += UpdateTgcStripPreview;
-        row.AddChild(pingPong);
+        primaryRow.AddChild(pingPong);
 
         CheckBox strobe = new()
         {
@@ -5283,14 +5746,51 @@ public partial class Main : Control
         };
         StyleLightEditorCheckBox(strobe);
         strobe.Pressed += UpdateTgcStripPreview;
-        row.AddChild(strobe);
+        primaryRow.AddChild(strobe);
 
         SpinBox strobeCount = ClipEndpointSpin(0, 20);
         strobeCount.TooltipText = "Strobe pulse count/intensity, 0-20.";
         strobeCount.ValueChanged += _ => UpdateTgcStripPreview();
-        row.AddChild(strobeCount);
+        primaryRow.AddChild(strobeCount);
 
-        TgcClipRow clipRow = new(row, nameEdit, start, end, pingPong, strobe, strobeCount);
+        HBoxContainer detailRow = new();
+        detailRow.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        detailRow.AddThemeConstantOverride("separation", 6);
+        row.AddChild(detailRow);
+
+        Label sequenceLabel = new() { Text = "Sequence", CustomMinimumSize = new Vector2(62, 26) };
+        sequenceLabel.AddThemeFontSizeOverride("font_size", 11);
+        sequenceLabel.AddThemeColorOverride("font_color", new Color("#384552"));
+        detailRow.AddChild(sequenceLabel);
+
+        LineEdit sequence = new()
+        {
+            PlaceholderText = "blank = Start→End; or 2,7,8,9,8",
+            CustomMinimumSize = new Vector2(180, 28),
+            TooltipText = "Optional exact displayed-frame order. Commas or spaces are accepted; repeated and skipped frames are allowed. Ping appends the reverse path."
+        };
+        sequence.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        sequence.AddThemeFontSizeOverride("font_size", 11);
+        StyleLightEditorLineEdit(sequence);
+        detailRow.AddChild(sequence);
+
+        Label eventsLabel = new() { Text = "Events", CustomMinimumSize = new Vector2(42, 26) };
+        eventsLabel.AddThemeFontSizeOverride("font_size", 11);
+        eventsLabel.AddThemeColorOverride("font_color", new Color("#384552"));
+        detailRow.AddChild(eventsLabel);
+
+        LineEdit events = new()
+        {
+            PlaceholderText = "3:Projectile=default-shot; 5:Sound=pew",
+            CustomMinimumSize = new Vector2(230, 28),
+            TooltipText = "Optional one-based playback position: EventKind=payload. Separate events with semicolons. Kinds: Sound, Projectile, HitboxOn, HitboxOff, Impact, Effect, Custom."
+        };
+        events.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        events.AddThemeFontSizeOverride("font_size", 11);
+        StyleLightEditorLineEdit(events);
+        detailRow.AddChild(events);
+
+        TgcClipRow clipRow = new(row, nameEdit, start, end, pingPong, strobe, strobeCount, sequence, events);
         row.GuiInput += inputEvent =>
         {
             if (inputEvent is InputEventMouseButton mouseButton
@@ -5303,6 +5803,10 @@ public partial class Main : Control
         nameEdit.FocusEntered += () => PreviewTgcClipRow(clipRow);
         start.FocusEntered += () => PreviewTgcClipRow(clipRow);
         end.FocusEntered += () => PreviewTgcClipRow(clipRow);
+        sequence.TextChanged += _ => OnClipSequenceChanged(clipRow);
+        events.TextChanged += _ => OnClipSequenceChanged(clipRow);
+        sequence.FocusEntered += () => PreviewTgcClipRow(clipRow);
+        events.FocusEntered += () => PreviewTgcClipRow(clipRow);
         return clipRow;
     }
 
@@ -5322,36 +5826,165 @@ public partial class Main : Control
             return;
         }
 
-        SpriteFrame[] frames = BuildFramesForClipRow(row);
+        if (!TryBuildClipForRow(row, out AnimationClipDefinition clip, out SpriteFrame[] frames, out string error))
+        {
+            _focusedClipRow = row;
+            _focusedClipFrames = [];
+            _focusedClipFrameIndex = -1;
+            RefreshFocusedClipLabel();
+            _inspectorText.Text = $"{FocusedClipDisplayName(row)} needs attention.\n\n{error}";
+            return;
+        }
+
         string label = FocusedClipDisplayName(row);
         _focusedClipRow = row;
         _focusedClipFrames = frames;
         _focusedClipFrameIndex = -1;
         RefreshFocusedClipLabel();
         _spriteEditorPreview.ShowFrames(frames, label);
-        _inspectorText.Text = $"Focused clip: {label}, frames {row.Start.Text}–{row.End.Text}.\n\nUse Prev/Next Frame to inspect individual frames, or Play Clip to loop just this sequence.";
+        string eventSummary = clip.Events.Count == 0 ? "no timeline events" : $"{clip.Events.Count} timeline event(s)";
+        _inspectorText.Text = $"Focused clip: {label}, {frames.Length} playback positions, {eventSummary}.\n\nUse Prev/Next Frame to inspect the exact sequence, or Play Clip to loop it.";
     }
 
     private SpriteFrame[] BuildFramesForClipRow(TgcClipRow row)
     {
-        if (_animationEditorFrames.Length == 0 || IsUnavailableClipRow(row))
-            return [];
+        return TryBuildClipForRow(row, out _, out SpriteFrame[] frames, out _) ? frames : [];
+    }
 
-        int numberBase = Mathf.RoundToInt((float)(_tgcNumberBase?.Value ?? 0));
-        AnimationFrameRange range = DisplayToInternalRange(EndpointRange(row.Start, row.End), numberBase, _animationEditorFrames.Length);
-        int start = Mathf.Clamp(Mathf.Min(range.Start, range.End), 0, _animationEditorFrames.Length - 1);
-        int end = Mathf.Clamp(Mathf.Max(range.Start, range.End), 0, _animationEditorFrames.Length - 1);
-        List<SpriteFrame> frames = [];
-        for (int i = start; i <= end; i++)
-            frames.Add(_animationEditorFrames[i]);
-
-        if (row.PingPong.ButtonPressed && frames.Count > 1)
+    private bool TryBuildClipForRow(
+        TgcClipRow row,
+        out AnimationClipDefinition clip,
+        out SpriteFrame[] frames,
+        out string error)
+    {
+        clip = null!;
+        frames = [];
+        error = "";
+        if (_animationEditorFrames.Length == 0)
         {
-            for (int i = frames.Count - 2; i > 0; i--)
-                frames.Add(frames[i]);
+            error = "This source has no imported frames.";
+            return false;
+        }
+        if (IsUnavailableClipRow(row))
+        {
+            error = "This action is marked unavailable with a dash.";
+            return false;
         }
 
-        return frames.ToArray();
+        if (!TryGetInternalClipSequence(row, out int[] sequence, out error))
+            return false;
+        if (!TryParseTimelineEvents(row.Events.Text, sequence.Length, out List<AnimationTimelineEvent> events, out error))
+            return false;
+
+        clip = new AnimationClipDefinition(FocusedClipDisplayName(row), sequence, 10f, true, events);
+        frames = clip.Resolve(_animationEditorFrames);
+        return true;
+    }
+
+    private bool TryGetInternalClipSequence(TgcClipRow row, out int[] sequence, out string error)
+    {
+        sequence = [];
+        error = "";
+        int frameCount = _animationEditorFrames.Length;
+        int numberBase = Mathf.RoundToInt((float)(_tgcNumberBase?.Value ?? 0));
+        string text = row.Sequence.Text.Trim();
+        IReadOnlyList<int> baseSequence;
+
+        if (text.Length == 0)
+        {
+            AnimationFrameRange range = DisplayToInternalRange(EndpointRange(row.Start, row.End), numberBase, frameCount);
+            int start = Mathf.Clamp(Mathf.Min(range.Start, range.End), 0, frameCount - 1);
+            int end = Mathf.Clamp(Mathf.Max(range.Start, range.End), 0, frameCount - 1);
+            baseSequence = AnimationClipDefinition.ExpandRange(start, end, false);
+        }
+        else
+        {
+            string[] tokens = text.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length == 0)
+            {
+                error = "Sequence is empty. Clear the field to use Start→End, or enter displayed frame numbers.";
+                return false;
+            }
+
+            List<int> parsed = new(tokens.Length);
+            foreach (string token in tokens)
+            {
+                if (!int.TryParse(token, out int displayed))
+                {
+                    error = $"Sequence item “{token}” is not a frame number.";
+                    return false;
+                }
+
+                int internalIndex = displayed - numberBase;
+                if (internalIndex < 0 || internalIndex >= frameCount)
+                {
+                    error = $"Displayed frame {displayed} is outside {numberBase}–{numberBase + frameCount - 1}.";
+                    return false;
+                }
+                parsed.Add(internalIndex);
+            }
+            baseSequence = parsed;
+        }
+
+        sequence = (row.PingPong.ButtonPressed
+            ? AnimationClipDefinition.ExpandPingPong(baseSequence)
+            : baseSequence).ToArray();
+        return true;
+    }
+
+    private static bool TryParseTimelineEvents(
+        string text,
+        int sequenceLength,
+        out List<AnimationTimelineEvent> events,
+        out string error)
+    {
+        events = [];
+        error = "";
+        if (string.IsNullOrWhiteSpace(text))
+            return true;
+
+        foreach (string rawEntry in text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = rawEntry.IndexOf(':');
+            if (colon <= 0 || !int.TryParse(rawEntry[..colon].Trim(), out int editorPosition))
+            {
+                error = $"Event “{rawEntry}” needs a one-based playback position, such as 3:Projectile=default-shot.";
+                return false;
+            }
+            if (editorPosition < 1 || editorPosition > sequenceLength)
+            {
+                error = $"Event position {editorPosition} is outside this clip’s 1–{sequenceLength} playback positions.";
+                return false;
+            }
+
+            string eventText = rawEntry[(colon + 1)..].Trim();
+            int equals = eventText.IndexOf('=');
+            string kindText = (equals >= 0 ? eventText[..equals] : eventText)
+                .Trim()
+                .Replace("-", "", StringComparison.Ordinal)
+                .Replace(" ", "", StringComparison.Ordinal);
+            string payload = equals >= 0 ? eventText[(equals + 1)..].Trim() : "";
+            if (!Enum.TryParse(kindText, true, out AnimationTimelineEventKind kind))
+            {
+                error = $"Unknown event kind “{kindText}”. Use Sound, Projectile, HitboxOn, HitboxOff, Impact, Effect, or Custom.";
+                return false;
+            }
+
+            events.Add(new AnimationTimelineEvent(editorPosition - 1, kind, payload));
+        }
+
+        return true;
+    }
+
+    private static string FormatTimelineEvents(IEnumerable<AnimationTimelineEvent> events)
+        => string.Join("; ", events.Select(item =>
+            $"{item.SequenceIndex + 1}:{item.Kind}{(string.IsNullOrWhiteSpace(item.Payload) ? "" : "=" + item.Payload)}"));
+
+    private void OnClipSequenceChanged(TgcClipRow row)
+    {
+        UpdateTgcStripPreview();
+        if (ReferenceEquals(_focusedClipRow, row))
+            PreviewTgcClipRow(row);
     }
 
     private void StepFocusedClipFrame(int delta)
@@ -5507,8 +6140,426 @@ public partial class Main : Control
             : "INDEPENDENT SPRITE â€” edits affect only this actor.";
     }
 
+    private void InitializeGlobalHotkeys()
+    {
+        if (string.Equals(DisplayServer.GetName(), "headless", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _globalHotkeys = new WindowsGlobalHotkeyService();
+        bool active = _globalHotkeys.Start(TimeSpan.FromSeconds(2));
+        GD.Print($"DACK LO-0 | {_globalHotkeys.StatusText}");
+        if (!active)
+            GD.PushWarning("DACK LO-0 remains disabled because its global safety shortcuts are unavailable.");
+    }
+
+    private void ProcessGlobalHotkeys()
+    {
+        if (_globalHotkeys is null)
+            return;
+
+        if (_desktopOverlayActive && !_globalHotkeys.IsActive)
+        {
+            DisableDesktopOverlay("Live Overlay 0 closed automatically because its global safety shortcuts stopped.");
+            return;
+        }
+
+        while (_globalHotkeys.TryDequeue(out DackGlobalHotkeyCommand command))
+        {
+            if (command == DackGlobalHotkeyCommand.Boss)
+                ToggleBossMode();
+            else if (command == DackGlobalHotkeyCommand.ToggleDesktopOverlay)
+                ToggleDesktopOverlay();
+            else if (command == DackGlobalHotkeyCommand.ToggleOverlayInteraction)
+                ToggleOverlayInteraction();
+            else if (command == DackGlobalHotkeyCommand.RefreshLiveSource)
+                RequestLiveSourceRefresh();
+        }
+    }
+
+    private void ToggleDesktopOverlay()
+    {
+        if (_desktopOverlayActive)
+            DisableDesktopOverlay("Live Overlay 0 closed. DACK window state and pointer ownership were restored.");
+        else
+            EnableDesktopOverlay();
+    }
+
+    private void EnableDesktopOverlay()
+    {
+        if (_desktopOverlayActive)
+            return;
+        if (_globalHotkeys?.IsActive != true)
+        {
+            _inspectorText.Text = "Live Overlay 0 was not started: the global Boss/return shortcuts are unavailable. This is a deliberate fail-safe.";
+            return;
+        }
+
+        Window root = GetWindow();
+        if (!_desktopOverlayHost.TryEnter(root, 0, out string error))
+        {
+            _inspectorText.Text = $"Live Overlay 0 was not started. {error}";
+            return;
+        }
+
+        _overlayWorkspaceWasVisible = _workspace.Visible;
+        _overlayBossWasVisible = _bossOverlay.Visible;
+        _overlayBossModeWasActive = _bossMode;
+        _overlayLaunchWasVisible = _launchScreen.Visible;
+        _overlayLaunchWasActive = _launchScreenActive;
+        _overlayCockpitWindowWasVisible = _cockpitWindow?.Visible == true;
+        _overlayWorkshopWasVisible = _snapshotWorkshop?.Visible == true;
+
+        _desktopOverlaySurface ??= CreateDesktopOverlaySurface();
+        _desktopOverlaySurface.ConfigureDesktop(
+            _desktopOverlayHost.ScreenPosition,
+            _desktopOverlayHost.ScreenSize,
+            _desktopOverlayHost.UsableScreenRect);
+        if (_playfield.TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? liveTextMap))
+            _desktopOverlaySurface.BindTextSurfaceMap(liveTextMap);
+        else
+            _desktopOverlaySurface.BindTextSurfaceMap(null);
+        _desktopOverlaySurface.Suspended = false;
+        _desktopOverlaySurface.InteractionMode = false;
+        _desktopOverlaySurface.Visible = true;
+
+        ActorView? configuredCat = _actors.FirstOrDefault(IsDeskCat);
+        if (configuredCat is not null)
+        {
+            _desktopOverlaySurface.Cat.AmbientTarget = configuredCat.AmbientTarget;
+            _desktopOverlaySurface.Cat.LaserOffsetDistance = configuredCat.LaserOffsetDistance;
+            _desktopOverlaySurface.Cat.LaserOffsetAngleDegrees = configuredCat.LaserOffsetAngleDegrees;
+            _desktopOverlaySurface.Cat.BashText = configuredCat.BashText;
+            _desktopOverlaySurface.Cat.WanderWhenIdle = configuredCat.WanderWhenIdle;
+            _desktopOverlaySurface.Cat.NapWhenIdle = configuredCat.NapWhenIdle;
+            _desktopOverlaySurface.Cat.TextAware = configuredCat.TextAware;
+        }
+
+        _desktopOverlayActive = true;
+        _bossMode = false;
+        _desktopParked = false;
+        _launchScreenActive = false;
+        _workspace.Visible = false;
+        _bossOverlay.Visible = false;
+        _launchScreen.Visible = false;
+        if (_snapshotWorkshop is not null)
+            _snapshotWorkshop.Visible = false;
+        _catBehaviorPopup?.Hide();
+        if (_cockpitWindow is not null)
+            _cockpitWindow.Visible = _dualMonitorLayout && _overlayCockpitWindowWasVisible;
+
+        _inspectorText.Text = "Live Overlay active on desktop 0. The cat and pointer diagnostic are rendered without a screenshot. "
+            + _desktopOverlaySurface.TextMapStatus
+            + ". Ctrl+Alt+B hides everything; Ctrl+Alt+O returns to DACK.";
+        RefreshCockpitStatus();
+        UpdateCursorMode();
+    }
+
+    private DesktopOverlaySurface CreateDesktopOverlaySurface()
+    {
+        DesktopOverlaySurface surface = new()
+        {
+            Visible = false,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        surface.CatInspectionRequested += InspectOverlayCat;
+        surface.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(surface);
+        return surface;
+    }
+
+    private void DisableDesktopOverlay(string status)
+    {
+        if (!_desktopOverlayActive && !_desktopOverlayHost.IsActive)
+            return;
+
+        CancelLiveSourceRefresh();
+        EndOverlayInteraction("Live Overlay interaction closed.", restoreSelection: true);
+
+        // Visuals disappear before the native window is made interactive.
+        if (_desktopOverlaySurface is not null)
+        {
+            _desktopOverlaySurface.Suspended = true;
+            _desktopOverlaySurface.Visible = false;
+        }
+
+        _desktopOverlayHost.Restore(GetWindow());
+        _desktopOverlayActive = false;
+        _bossMode = _overlayBossModeWasActive;
+        _launchScreenActive = _overlayLaunchWasActive;
+        _workspace.Visible = _overlayWorkspaceWasVisible;
+        _bossOverlay.Visible = _overlayBossWasVisible;
+        _launchScreen.Visible = _overlayLaunchWasVisible;
+        if (_snapshotWorkshop is not null)
+            _snapshotWorkshop.Visible = _overlayWorkshopWasVisible;
+        if (_cockpitWindow is not null)
+            _cockpitWindow.Visible = _overlayCockpitWindowWasVisible;
+        _inspectorText.Text = status;
+        SyncEditorModeToScene();
+        RefreshCockpitStatus();
+        UpdateCursorMode();
+    }
+
+    private void RequestLiveSourceRefresh()
+    {
+        if (!_desktopOverlayActive || _desktopOverlaySurface is null)
+        {
+            _inspectorText.Text = "Live Source refresh requires the monitor-0 overlay. Start it with Ctrl+Alt+O, arrange the source, then press Ctrl+Alt+R.";
+            return;
+        }
+        if (_bossMode)
+        {
+            _inspectorText.Text = "Restore DACK from Boss mode before requesting a Live Source refresh.";
+            return;
+        }
+        if (_globalHotkeys?.RefreshAvailable != true)
+        {
+            _inspectorText.Text = "Live Source refresh is unavailable because Ctrl+Alt+R could not be registered.";
+            return;
+        }
+        if (_liveRefreshInProgress || _liveRefreshCandidate is not null)
+            return;
+
+        if (_overlayInteractionMode)
+            EndOverlayInteraction("Preparing a clean monitor capture.");
+        _desktopOverlaySurface.Suspended = true;
+        _liveRefreshInProgress = true;
+        _liveRefreshCaptureDelayFrames = 2;
+        _inspectorText.Text = "Live Source refresh requested. DACK visuals are temporarily hidden; capturing monitor 0 once, then analyzing a candidate Snapshot.";
+        RefreshCockpitStatus();
+    }
+
+    private void ProcessLiveSourceRefresh()
+    {
+        if (!_liveRefreshInProgress)
+            return;
+        if (--_liveRefreshCaptureDelayFrames > 0)
+            return;
+
+        _liveRefreshInProgress = false;
+        try
+        {
+            Image? capture = DisplayServer.ScreenGetImage(0);
+            if (_desktopOverlaySurface is not null)
+            {
+                _desktopOverlaySurface.Suspended = false;
+                _desktopOverlaySurface.Visible = true;
+            }
+            if (capture is null || capture.IsEmpty())
+            {
+                _inspectorText.Text = "Monitor 0 capture failed. The previous Snapshot and text map remain active.";
+                return;
+            }
+
+            string sourceName = $"Live Monitor 0 — {DateTime.Now:yyyy-MM-dd HH-mm-ss}";
+            CapturedPageFrame? candidate = CapturedPageImportModule.CreateFromImage(capture, sourceName);
+            if (candidate is null)
+            {
+                _inspectorText.Text = "The captured frame could not be admitted. The previous Snapshot and text map remain active.";
+                return;
+            }
+
+            _liveRefreshCandidate = candidate;
+            ShowLiveRefreshReview(candidate);
+        }
+        catch (Exception exception)
+        {
+            if (_desktopOverlaySurface is not null)
+                _desktopOverlaySurface.Suspended = false;
+            _liveRefreshCandidate = null;
+            GD.PushError($"Live Source refresh failed: {exception}");
+            _inspectorText.Text = $"Live Source refresh failed safely: {exception.Message}. The previous Snapshot remains active.";
+        }
+    }
+
+    private void ShowLiveRefreshReview(CapturedPageFrame candidate)
+    {
+        BeginOverlayInteraction();
+        if (!_overlayInteractionMode)
+        {
+            _liveRefreshCandidate = null;
+            _inspectorText.Text = "The candidate was analyzed but could not be reviewed because Interaction Mode is unavailable. The previous Snapshot remains active.";
+            return;
+        }
+
+        _overlayInteractionSecondsRemaining = 45.0;
+        AnalysisRevision analysis = candidate.Analysis;
+        _liveRefreshDialog = new ConfirmationDialog
+        {
+            Title = "Review Live Source Refresh",
+            DialogText = $"A new immutable monitor-0 Snapshot candidate is ready.\n\n"
+                + $"Native size: {candidate.PixelSize.X} × {candidate.PixelSize.Y}\n"
+                + $"Words: {analysis.OfKind(AnalysisRegionKind.Word).Count}\n"
+                + $"Text lines: {analysis.OfKind(AnalysisRegionKind.Line).Count}\n"
+                + $"Paragraphs: {analysis.OfKind(AnalysisRegionKind.Paragraph).Count}\n"
+                + $"Visual/UI regions: {analysis.OfKind(AnalysisRegionKind.VisualElement).Count + analysis.OfKind(AnalysisRegionKind.UiObject).Count}\n\n"
+                + "Apply replaces the active working Snapshot and atomically rebinds the live cat map. Keep Current discards this candidate. The external desktop is never edited.",
+            OkButtonText = "Apply New Snapshot",
+            CancelButtonText = "Keep Current",
+            Exclusive = true,
+            Transient = true
+        };
+        _liveRefreshDialog.Confirmed += ApplyLiveRefreshCandidate;
+        _liveRefreshDialog.Canceled += DiscardLiveRefreshCandidate;
+        AddChild(_liveRefreshDialog);
+        _liveRefreshDialog.PopupCentered(new Vector2I(680, 390));
+        _inspectorText.Text = "Live Source candidate ready for review. Nothing has changed yet.";
+    }
+
+    private void ApplyLiveRefreshCandidate()
+    {
+        CapturedPageFrame? candidate = _liveRefreshCandidate;
+        if (candidate is null)
+            return;
+
+        CloseLiveRefreshDialog(discardCandidate: false);
+        _liveRefreshCandidate = null;
+        _playfield.CommitCapturedPage(candidate);
+        if (_playfield.TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? map))
+            _desktopOverlaySurface?.BindTextSurfaceMap(map);
+
+        try
+        {
+            string directory = GetSnapshotDirectory();
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, $"live-monitor0-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+            candidate.OriginalImage.SavePng(path);
+        }
+        catch (Exception exception)
+        {
+            GD.PushWarning($"Live Snapshot history copy could not be written: {exception.Message}");
+        }
+
+        RefreshPlayfieldProfile();
+        MarkSessionDirty("Applied a new explicit Live Source Snapshot");
+        string mapStatus = _desktopOverlaySurface?.TextMapStatus ?? "No overlay text map";
+        EndOverlayInteraction($"Live Source Snapshot applied. {mapStatus}. Continuous capture remains off.");
+    }
+
+    private void DiscardLiveRefreshCandidate()
+    {
+        CloseLiveRefreshDialog(discardCandidate: true);
+        EndOverlayInteraction("Live Source candidate discarded. The prior Snapshot, clone, and text map remain active.");
+    }
+
+    private void CloseLiveRefreshDialog(bool discardCandidate)
+    {
+        ConfirmationDialog? dialog = _liveRefreshDialog;
+        _liveRefreshDialog = null;
+        if (dialog is not null)
+        {
+            dialog.Hide();
+            dialog.QueueFree();
+        }
+        if (discardCandidate)
+            _liveRefreshCandidate = null;
+    }
+
+    private void CancelLiveSourceRefresh()
+    {
+        _liveRefreshInProgress = false;
+        _liveRefreshCaptureDelayFrames = 0;
+        CloseLiveRefreshDialog(discardCandidate: true);
+        if (_desktopOverlaySurface is not null && !_bossMode)
+            _desktopOverlaySurface.Suspended = false;
+    }
+
+    private void ToggleOverlayInteraction()
+    {
+        if (!_desktopOverlayActive)
+        {
+            _inspectorText.Text = "Start Live Overlay 0 with Ctrl+Alt+O before arming interaction.";
+            return;
+        }
+
+        if (_overlayInteractionMode)
+            EndOverlayInteraction("Interaction released; the live desktop is click-through again.");
+        else
+            BeginOverlayInteraction();
+    }
+
+    private void BeginOverlayInteraction()
+    {
+        if (_globalHotkeys?.InteractionAvailable != true)
+        {
+            _inspectorText.Text = "Live interaction is unavailable because Ctrl+Alt+I could not be registered. Passive overlay remains safe.";
+            return;
+        }
+        if (_desktopOverlaySurface is null || !_desktopOverlayHost.SetInteractionMode(GetWindow(), true))
+            return;
+
+        _overlayPreviousSelectedActor = _selectedActor;
+        _overlayInteractionMode = true;
+        _overlayInteractionSecondsRemaining = OverlayInteractionTimeoutSeconds;
+        _desktopOverlaySurface.InteractionMode = true;
+        _inspectorText.Text = "Live interaction armed for 20 seconds. Right-click or drag the cat. Esc or Ctrl+Alt+I immediately restores desktop passthrough.";
+        RefreshCockpitStatus();
+        UpdateCursorMode();
+    }
+
+    private void EndOverlayInteraction(string status, bool restoreSelection = true)
+    {
+        if (!_overlayInteractionMode)
+            return;
+
+        if (_liveRefreshDialog is not null)
+            CloseLiveRefreshDialog(discardCandidate: true);
+        _catBehaviorPopup?.Hide();
+        if (_desktopOverlaySurface is not null)
+        {
+            ActorView? persistentCat = _actors.FirstOrDefault(IsDeskCat);
+            if (persistentCat is not null)
+            {
+                persistentCat.AmbientTarget = _desktopOverlaySurface.Cat.AmbientTarget;
+                persistentCat.LaserOffsetDistance = _desktopOverlaySurface.Cat.LaserOffsetDistance;
+                persistentCat.LaserOffsetAngleDegrees = _desktopOverlaySurface.Cat.LaserOffsetAngleDegrees;
+                persistentCat.BashText = _desktopOverlaySurface.Cat.BashText;
+                persistentCat.WanderWhenIdle = _desktopOverlaySurface.Cat.WanderWhenIdle;
+                persistentCat.NapWhenIdle = _desktopOverlaySurface.Cat.NapWhenIdle;
+                persistentCat.TextAware = _desktopOverlaySurface.Cat.TextAware;
+            }
+        }
+        if (_desktopOverlaySurface is not null)
+            _desktopOverlaySurface.InteractionMode = false;
+        _desktopOverlayHost.SetInteractionMode(GetWindow(), false);
+        _overlayInteractionMode = false;
+        _overlayInteractionSecondsRemaining = 0;
+        if (restoreSelection && _overlayPreviousSelectedActor is not null && _actors.Contains(_overlayPreviousSelectedActor))
+            SelectActor(_overlayPreviousSelectedActor);
+        _overlayPreviousSelectedActor = null;
+        _inspectorText.Text = status;
+        RefreshCockpitStatus();
+        UpdateCursorMode();
+    }
+
+    private void InspectOverlayCat(ActorView cat)
+    {
+        if (!_overlayInteractionMode)
+            return;
+
+        _overlayInteractionSecondsRemaining = OverlayInteractionTimeoutSeconds;
+        InspectActor(cat);
+    }
+
     private void ToggleBossMode()
     {
+        if (_desktopOverlayActive)
+        {
+            if (_liveRefreshInProgress || _liveRefreshCandidate is not null)
+                CancelLiveSourceRefresh();
+            if (_overlayInteractionMode)
+                EndOverlayInteraction("Interaction released by Boss.");
+            _bossMode = !_bossMode;
+            if (_bossMode)
+                StopAllAudio();
+            if (_desktopOverlaySurface is not null)
+                _desktopOverlaySurface.Suspended = _bossMode;
+            if (_cockpitWindow is not null)
+                _cockpitWindow.Visible = !_bossMode && _overlayCockpitWindowWasVisible;
+            RefreshUiState();
+            UpdateCursorMode();
+            return;
+        }
+
         DismissLaunchScreen();
         _bossMode = !_bossMode;
         if (_bossMode)
@@ -5869,7 +6920,8 @@ public partial class Main : Control
                 && (_cockpit.Visible || _snapshotWorkshop is { Visible: true })
                 && !_bossMode
                 && !_desktopParked
-                && !_launchScreenActive;
+                && !_launchScreenActive
+                && (!_desktopOverlayActive || _overlayCockpitWindowWasVisible);
 
         RefreshUiState();
     }
@@ -5949,7 +7001,10 @@ public partial class Main : Control
         string authority = _editorMode ? "BUILD" : "PLAY";
         string simulation = _simulationStopped ? "STOPPED" : _editorMode || _simulationFrozen ? "FROZEN" : "RUNNING";
         string dirty = _sessionDirty ? "DIRTY" : "SAVED";
-        _cockpitStatus.Text = $"{authority}  â€¢  {simulation}  â€¢  {mode}  â€¢  {dirty}  â€¢  {_playfield.Ocr.StatusText}  â€¢  R reset  â€¢  F6 build/play  â€¢  F7 freeze  â€¢  Esc cockpit";
+        string overlay = _desktopOverlayActive
+            ? _overlayInteractionMode ? "  â€¢  LIVE OVERLAY INTERACTION" : "  â€¢  LIVE OVERLAY 0"
+            : "";
+        _cockpitStatus.Text = $"{authority}  â€¢  {simulation}  â€¢  {mode}  â€¢  {dirty}{overlay}  â€¢  {_playfield.Ocr.StatusText}  â€¢  R reset  â€¢  F6 build/play  â€¢  F7 freeze  â€¢  Esc cockpit";
 
         if (_transportModeButton is not null)
             _transportModeButton.Text = _editorMode ? "Run (F6)" : "Build (F6)";
@@ -6388,6 +7443,7 @@ public partial class Main : Control
         bool downHeld = Input.IsActionPressed("dack_down");
         Rect2 actorBounds = new(_playerPosition, _player.Size);
         bool onLadder = _playfield.IsTouchingLadder(actorBounds);
+        bool onPlacedLadder = _playfield.TryGetLadderClimbCenter(actorBounds, out float ladderCenterX);
         Vector2 slideVelocity = _playfield.GetSlideVelocity(actorBounds);
 
         float maxSpeed = motionUnit * 16f;
@@ -6442,6 +7498,12 @@ public partial class Main : Control
         }
 
         Vector2 next = _playerPosition;
+        if (onPlacedLadder && (upHeld || downHeld))
+        {
+            float ladderAlignedX = ladderCenterX - _player.Size.X * 0.5f;
+            next.X = Mathf.MoveToward(next.X, ladderAlignedX, motionUnit * 18f * dt);
+            _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, 0f, friction * 1.5f * dt);
+        }
         next.X += _playerVelocity.X * dt;
         Rect2 playBounds = _playfield.PlayBounds;
         next.X = Mathf.Clamp(next.X, playBounds.Position.X, Mathf.Max(playBounds.Position.X, playBounds.End.X - _player.Size.X));
@@ -6567,6 +7629,114 @@ public partial class Main : Control
         }
 
         PushShotPositionsToPlayfield();
+    }
+
+    private void UpdateRollingBarrels(float dt)
+    {
+        if (_player is null || _bossMode || _playsetMode != PlaysetMode.Platformer)
+            return;
+
+        WorldObject[] barrels = _playfield.GetRollingBarrels();
+        HashSet<WorldObject> active = new(barrels);
+        foreach (WorldObject stale in _rollingBarrelStates.Keys.Where(key => !active.Contains(key)).ToArray())
+            _rollingBarrelStates.Remove(stale);
+
+        Rect2 playBounds = _playfield.PlayBounds;
+        float gravity = Mathf.Max(_textUnitPixels, 10f) * 58f * _gravityScale;
+        foreach (WorldObject barrel in barrels)
+        {
+            float radius = Mathf.Clamp(barrel.Start.DistanceTo(barrel.End), _textUnitPixels * 1.5f, _textUnitPixels * 4f);
+            if (!_rollingBarrelStates.TryGetValue(barrel, out RollingBarrelState? state))
+            {
+                float direction = Mathf.IsZeroApprox(barrel.SpeedUnits) || barrel.SpeedUnits > 0f ? 1f : -1f;
+                float speed = Mathf.Max(Mathf.Abs(barrel.SpeedUnits), 8f) * Mathf.Max(_textUnitPixels, 10f);
+                state = new RollingBarrelState(barrel.Center, new Vector2(direction * speed, 0f));
+                _rollingBarrelStates[barrel] = state;
+            }
+
+            Vector2 previous = state.Position;
+            Vector2 velocity = state.Velocity;
+            velocity.Y += gravity * dt;
+            Vector2 next = previous + velocity * dt;
+
+            float previousBottom = previous.Y + radius;
+            float nextBottom = next.Y + radius;
+            float? supportY = null;
+            float supportSlope = 0f;
+
+            foreach (WorldObject surface in GetLineSurfaces())
+            {
+                float y = surface.SurfaceYAt(next.X, _textUnitPixels, _playfield.ElapsedSeconds);
+                if (velocity.Y < 0f
+                    || previousBottom > y + _textUnitPixels * 0.5f
+                    || nextBottom < y
+                    || !surface.ContainsXRange(next.X - radius * 0.45f, next.X + radius * 0.45f, _textUnitPixels, _playfield.ElapsedSeconds))
+                    continue;
+
+                if (supportY is null || y < supportY.Value)
+                {
+                    supportY = y;
+                    Vector2 start = surface.ResolvePoint(surface.Start, _textUnitPixels, _playfield.ElapsedSeconds);
+                    Vector2 end = surface.ResolvePoint(surface.End, _textUnitPixels, _playfield.ElapsedSeconds);
+                    supportSlope = Mathf.Abs(end.X - start.X) < 0.001f ? 0f : (end.Y - start.Y) / (end.X - start.X);
+                }
+            }
+
+            foreach (Rect2 surface in GetSolidSurfaces())
+            {
+                if (velocity.Y < 0f
+                    || previousBottom > surface.Position.Y + 2f
+                    || nextBottom < surface.Position.Y
+                    || next.X + radius * 0.45f <= surface.Position.X
+                    || next.X - radius * 0.45f >= surface.End.X)
+                    continue;
+
+                if (supportY is null || surface.Position.Y < supportY.Value)
+                {
+                    supportY = surface.Position.Y;
+                    supportSlope = 0f;
+                }
+            }
+
+            if (supportY is not null)
+            {
+                next.Y = supportY.Value - radius;
+                velocity.Y = 0f;
+                velocity.X += gravity * supportSlope * 0.22f * dt;
+                float minimumRoll = Mathf.Max(Mathf.Abs(barrel.SpeedUnits), 8f) * Mathf.Max(_textUnitPixels, 10f);
+                if (Mathf.Abs(velocity.X) < minimumRoll)
+                    velocity.X = Mathf.Sign(Mathf.IsZeroApprox(velocity.X) ? barrel.SpeedUnits : velocity.X) * minimumRoll;
+            }
+
+            if (next.X - radius < playBounds.Position.X)
+            {
+                next.X = playBounds.Position.X + radius;
+                velocity.X = Mathf.Abs(velocity.X);
+            }
+            else if (next.X + radius > playBounds.End.X)
+            {
+                next.X = playBounds.End.X - radius;
+                velocity.X = -Mathf.Abs(velocity.X);
+            }
+
+            if (next.Y - radius > playBounds.End.Y + _fallDeathHeightUnits * _textUnitPixels)
+            {
+                next = barrel.Center;
+                float direction = barrel.SpeedUnits < 0f ? -1f : 1f;
+                velocity = new Vector2(direction * Mathf.Max(Mathf.Abs(barrel.SpeedUnits), 8f) * Mathf.Max(_textUnitPixels, 10f), 0f);
+            }
+
+            state.Position = next;
+            state.Velocity = velocity;
+            _playfield.SetRollingBarrelRuntimeCenter(barrel, next);
+
+            Rect2 barrelBounds = new(next - new Vector2(radius, radius), new Vector2(radius * 2f, radius * 2f));
+            if (_deathTestSeconds <= 0 && barrelBounds.Intersects(new Rect2(_playerPosition, _player.Size), true))
+            {
+                KillPlayer("BARREL CONTACT");
+                break;
+            }
+        }
     }
 
     private void UpdateEnemies(float dt)
@@ -7397,9 +8567,10 @@ public partial class Main : Control
             }
         }
 
-        if (next.Y < 30)
+        float ceiling = _playfield.PlayBounds.Position.Y;
+        if (next.Y < ceiling)
         {
-            next.Y = 30;
+            next.Y = ceiling;
             _playerVelocity.Y = 0;
         }
     }
@@ -7605,13 +8776,20 @@ public partial class Main : Control
         if (editorStart is not null)
             _playerPosition = editorStart.Value;
         else if (_platformerMode == PlatformerMode.Vertical)
-            _playerPosition = new Vector2(_playfield.Size.X * 0.21f, _playfield.Size.Y * 0.72f - _player.Size.Y);
+        {
+            Rect2 bounds = _playfield.PlayBounds;
+            _playerPosition = new Vector2(
+                bounds.Position.X + bounds.Size.X * 0.21f,
+                bounds.Position.Y + bounds.Size.Y * 0.72f - _player.Size.Y);
+        }
         else
             _playerPosition = _playfield.GetSpawnPosition(_player.Size);
 
         _player.Position = _playerPosition;
         _playerVelocity = Vector2.Zero;
         _playerOnGround = true;
+        _rollingBarrelStates.Clear();
+        _playfield.ClearRollingBarrelRuntimeCenters();
         ClearPlayerShots();
     }
 
@@ -7680,7 +8858,7 @@ public partial class Main : Control
         _speedSlider.Step = 1;
         _thicknessSlider.Editable = true;
         _thicknessSlider.MinValue = isEnemySpawn ? 1 : 0.3;
-        _thicknessSlider.MaxValue = isEnemySpawn ? 10 : selected.Kind == WorldObjectKind.Ladder ? 2.5 : 3.0;
+        _thicknessSlider.MaxValue = isEnemySpawn ? 10 : selected.Kind == WorldObjectKind.Ladder ? 4.0 : 3.0;
         _thicknessSlider.Step = isEnemySpawn ? 1 : 0.1;
         _rangeSlider.Editable = selected.Kind == WorldObjectKind.Elevator || isEnemySpawn;
         _rangeSlider.MinValue = isEnemySpawn ? 1 : 0;
@@ -7731,8 +8909,11 @@ public partial class Main : Control
         StringName action = actionName;
         if (!InputMap.HasAction(action))
             InputMap.AddAction(action);
-        else
-            InputMap.ActionEraseEvents(action);
+
+        // Defaults are a fallback, not authority. Project-defined events and
+        // future user Input Profiles must survive Main's startup pass.
+        if (InputMap.ActionGetEvents(action).Count > 0)
+            return;
 
         foreach (Key key in keys)
         {
@@ -7745,8 +8926,8 @@ public partial class Main : Control
 
     private static Label Heading(string text)
     {
-        Label label = new() { Text = text };
-        label.AddThemeColorOverride("font_color", new Color("#FF5C35"));
+        Label label = new() { Text = text, ThemeTypeVariation = "DackHeading" };
+        label.AddThemeColorOverride("font_color", DackUiTheme.Teal);
         label.AddThemeFontSizeOverride("font_size", 12);
         return label;
     }
@@ -7760,16 +8941,6 @@ public partial class Main : Control
             FocusMode = FocusModeEnum.None,
             SizeFlagsHorizontal = SizeFlags.ShrinkBegin
         };
-        button.AddThemeFontSizeOverride("font_size", 12);
-        button.AddThemeColorOverride("font_color", new Color("#202A34"));
-        button.AddThemeColorOverride("font_hover_color", new Color("#101820"));
-        button.AddThemeColorOverride("font_pressed_color", new Color("#101820"));
-        button.AddThemeColorOverride("font_focus_color", new Color("#101820"));
-        button.AddThemeColorOverride("font_disabled_color", new Color("#737F8C"));
-        button.AddThemeStyleboxOverride("normal", FlatStyle("#FFFFFF", 6));
-        button.AddThemeStyleboxOverride("hover", FlatStyle("#EAF2FF", 6));
-        button.AddThemeStyleboxOverride("pressed", FlatStyle("#D9E8FF", 6));
-        button.AddThemeStyleboxOverride("disabled", FlatStyle("#E4E8ED", 6));
         return button;
     }
 
@@ -7782,13 +8953,6 @@ public partial class Main : Control
             FocusMode = FocusModeEnum.None,
             SizeFlagsHorizontal = SizeFlags.ShrinkBegin
         };
-        picker.AddThemeFontSizeOverride("font_size", 12);
-        picker.AddThemeColorOverride("font_color", new Color("#202A34"));
-        picker.AddThemeColorOverride("font_hover_color", new Color("#101820"));
-        picker.AddThemeColorOverride("font_pressed_color", new Color("#101820"));
-        picker.AddThemeStyleboxOverride("normal", FlatStyle("#FFFFFF", 6));
-        picker.AddThemeStyleboxOverride("hover", FlatStyle("#EAF2FF", 6));
-        picker.AddThemeStyleboxOverride("pressed", FlatStyle("#D9E8FF", 6));
         return picker;
     }
 
@@ -7949,6 +9113,7 @@ public partial class Main : Control
             WorldObjectKind.Coin => new Color("#F4C95D"),
             WorldObjectKind.Gem => new Color("#B56CFF"),
             WorldObjectKind.Barricade => new Color("#8A5A37"),
+            WorldObjectKind.RollingBarrel => new Color("#8A5A37"),
             _ => new Color("#5CB8A7")
         };
     }
@@ -7961,7 +9126,7 @@ public partial class Main : Control
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
-        panel.AddThemeStyleboxOverride("panel", FlatStyle("#F7F5EF", 8));
+        panel.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Paper.ToHtml(), "#C4CDD3", 8, 1));
         return panel;
     }
 
@@ -7975,7 +9140,7 @@ public partial class Main : Control
 
         if (_snapshotWorkshop is null)
         {
-            _snapshotWorkshop = new SnapshotWorkshop { Visible = false };
+            _snapshotWorkshop = new SnapshotWorkshop { Visible = false, Theme = _editorTheme };
             _snapshotWorkshop.CloseRequested += CloseSnapshotWorkshop;
             _snapshotWorkshop.CommitRequested += CommitSnapshotWorkshop;
             (_dualMonitorLayout && _cockpitWindow is not null ? (Node)_cockpitWindow : this).AddChild(_snapshotWorkshop);
@@ -8012,12 +9177,15 @@ public partial class Main : Control
             return;
         }
 
+        _platformerSafetyFloor = commit.PlatformerFloor;
+        int paragraphCount = _playfield.PromoteCreatorParagraphs(commit.Paragraphs);
+
         CloseSnapshotWorkshop();
         _brickbatOverlay?.ResetGame();
         _pinballOverlay?.ResetGame();
         RefreshPlayfieldProfile();
-        MarkSessionDirty($"Committed Snapshot playfield region with {commit.Words.Count} registered words");
-        _inspectorText.Text = $"Snapshot Workshop committed the playfield boundary and {commit.Words.Count} automatically registered words.\n\nOCR cache was refreshed. Brickbat collision, word erasure, and structured labels share the same hidden native-coordinate map. The original screenshot was not changed.";
+        MarkSessionDirty($"Committed Snapshot playfield region with {commit.Words.Count} registered words and {paragraphCount} paragraph objects");
+        _inspectorText.Text = $"Snapshot Workshop committed the playfield boundary, {(commit.PlatformerFloor ? "a platformer floor" : "open-bottom plunge rules")}, {commit.Words.Count} automatically registered words, and {paragraphCount} transformable paragraph objects.\n\nOCR cache was refreshed. The original screenshot was not changed.";
     }
 
     private void PromoteAnalyzedRegion(AnalysisRegionKind kind, string label)
@@ -8340,6 +9508,13 @@ public partial class Main : Control
         duplicate.ActorTint = source.ActorTint;
         duplicate.ActorOpacity = source.ActorOpacity;
         duplicate.ShadowEnabled = source.ShadowEnabled;
+        duplicate.AmbientTarget = source.AmbientTarget;
+        duplicate.LaserOffsetDistance = source.LaserOffsetDistance;
+        duplicate.LaserOffsetAngleDegrees = source.LaserOffsetAngleDegrees;
+        duplicate.NativeFacesRight = source.NativeFacesRight;
+        duplicate.BashText = source.BashText;
+        duplicate.WanderWhenIdle = source.WanderWhenIdle;
+        duplicate.NapWhenIdle = source.NapWhenIdle;
         duplicate.ManualPlacement = true;
         duplicate.Size = source.Size;
         duplicate.CustomMinimumSize = source.CustomMinimumSize;
@@ -8422,7 +9597,7 @@ public partial class Main : Control
     private static Label CockpitHeading(string text)
     {
         Label label = Heading(text);
-        label.AddThemeColorOverride("font_color", new Color("#FF5C35"));
+        label.AddThemeColorOverride("font_color", DackUiTheme.Magenta);
         return label;
     }
 
@@ -8433,8 +9608,7 @@ public partial class Main : Control
             Text = text,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        label.AddThemeColorOverride("font_color", new Color("#52606D"));
-        label.AddThemeFontSizeOverride("font_size", 12);
+        label.ThemeTypeVariation = "DackMutedLabel";
         return label;
     }
 
@@ -8486,6 +9660,8 @@ public partial class Main : Control
 
     private sealed class DackAnimManifest
     {
+        public string format { get; set; } = "dackanim";
+        public int version { get; set; } = 1;
         public string sourceId { get; set; } = "";
         public int frameNumberBase { get; set; }
         public List<DackAnimLabel> labels { get; set; } = [];
@@ -8500,6 +9676,17 @@ public partial class Main : Control
         public bool pingPong { get; set; }
         public bool strobe { get; set; }
         public int strobeCount { get; set; }
+        public List<int> editorSequence { get; set; } = [];
+        public List<int> internalSequence { get; set; } = [];
+        public List<DackAnimEvent> events { get; set; } = [];
+    }
+
+    private sealed class DackAnimEvent
+    {
+        public int sequenceIndex { get; set; }
+        public int editorPosition { get; set; }
+        public string kind { get; set; } = "Custom";
+        public string payload { get; set; } = "";
     }
 
     private sealed class DackLevelManifest
@@ -8637,6 +9824,12 @@ public partial class Main : Control
         public string tint { get; set; } = "ffffff";
         public float opacity { get; set; } = 1f;
         public bool shadowEnabled { get; set; } = true;
+        public string ambientTarget { get; set; } = "Observe";
+        public float laserOffsetDistance { get; set; } = 140f;
+        public float laserOffsetAngleDegrees { get; set; } = -25f;
+        public bool bashText { get; set; }
+        public bool wanderWhenIdle { get; set; } = true;
+        public bool napWhenIdle { get; set; } = true;
         public float x { get; set; }
         public float y { get; set; }
         public float width { get; set; }
@@ -8665,6 +9858,12 @@ public partial class Main : Control
                 tint = actor.ActorTint.ToHtml(false),
                 opacity = actor.ActorOpacity,
                 shadowEnabled = actor.ShadowEnabled,
+                ambientTarget = actor.AmbientTarget.ToString(),
+                laserOffsetDistance = actor.LaserOffsetDistance,
+                laserOffsetAngleDegrees = actor.LaserOffsetAngleDegrees,
+                bashText = actor.BashText,
+                wanderWhenIdle = actor.WanderWhenIdle,
+                napWhenIdle = actor.NapWhenIdle,
                 x = actor.Position.X,
                 y = actor.Position.Y,
                 width = actor.Size.X,
@@ -8705,12 +9904,14 @@ public partial class Main : Control
     }
 
     private sealed record TgcClipRow(
-        HBoxContainer Row,
+        VBoxContainer Row,
         LineEdit Name,
         LineEdit Start,
         LineEdit End,
         CheckBox PingPong,
         CheckBox Strobe,
-        SpinBox StrobeCount
+        SpinBox StrobeCount,
+        LineEdit Sequence,
+        LineEdit Events
     );
 }

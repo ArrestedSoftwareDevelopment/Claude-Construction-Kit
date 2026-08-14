@@ -405,7 +405,7 @@ Per-label fields:
 - engine binding;
 - preview button.
 
-The current start/end editor is useful, but the mini-app should graduate to editable sequences:
+The current RAD editor retains Start/End as the fast default and now provides an optional exact Sequence field beneath each action:
 
 ```text
 Run: 3,4,5,6,7,8,9,10
@@ -415,6 +415,8 @@ Climb: -
 ```
 
 A dash means the character does not support that action. DACK should gracefully fall back to Idle, Fall, or the closest usable label.
+
+The same compact row now includes an Events field. Syntax is one-based playback position plus kind and optional payload: `3:Projectile=default-shot; 5:Sound=pew`. Valid kinds are Sound, Projectile, HitboxOn, HitboxOff, Impact, Effect, and Custom. These values preview, validate, and persist in version 2 animation manifests. Applied explicit sequences drive the actor; simulation-clock dispatch of authored events remains a separate implementation gate.
 
 ### 5. Bind
 

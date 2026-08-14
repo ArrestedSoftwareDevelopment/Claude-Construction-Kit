@@ -5,7 +5,11 @@ using System.Linq;
 
 namespace Dack;
 
-public sealed record SnapshotWorkshopCommit(Rect2I ApplicationBoundary, IReadOnlyList<Rect2I> Words);
+public sealed record SnapshotWorkshopCommit(
+    Rect2I ApplicationBoundary,
+    IReadOnlyList<Rect2I> Words,
+    IReadOnlyList<Rect2I> Paragraphs,
+    bool PlatformerFloor);
 
 /// <summary>
 /// A full-screen, derived view of an immutable Snapshot. It edits only native-
@@ -18,6 +22,7 @@ public partial class SnapshotWorkshop : Control
     private readonly SnapshotWorkshopCanvas _canvas = new();
     private readonly Label _status = new();
     private readonly Label _selection = new();
+    private readonly CheckBox _platformerFloor = new() { Text = "Use lower boundary as floor", ButtonPressed = true };
     private SnapshotWorkshopSource? _source;
 
     public event Action? CloseRequested;
@@ -48,12 +53,15 @@ public partial class SnapshotWorkshop : Control
         headerMargin.AddChild(headerRow);
 
         Label title = Label("DACK  //  SNAPSHOT WORKSHOP", 19, "#F7F5EF");
+        title.ThemeTypeVariation = "DackChromeHeading";
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         headerRow.AddChild(title);
         headerRow.AddChild(ActionButton("Fit", () => _canvas.FitImage()));
         headerRow.AddChild(ActionButton("−", () => _canvas.ZoomBy(0.82f)));
         headerRow.AddChild(ActionButton("+", () => _canvas.ZoomBy(1.22f)));
-        headerRow.AddChild(ActionButton("Close", () => CloseRequested?.Invoke()));
+        Button close = ActionButton("Close", () => CloseRequested?.Invoke());
+        close.ThemeTypeVariation = "DackDangerButton";
+        headerRow.AddChild(close);
 
         HSplitContainer body = new()
         {
@@ -83,14 +91,18 @@ public partial class SnapshotWorkshop : Control
         toolColumn.AddChild(Note(
             "Drag the orange corners to choose the part of the captured application that belongs to the game. Word registration, OCR, collision, and erasure are automatic and remain hidden."));
         toolColumn.AddChild(ActionButton("Adjust Playfield Boundary", () => _canvas.Mode = WorkshopEditMode.ApplicationBoundary));
+        toolColumn.AddChild(_platformerFloor);
+        toolColumn.AddChild(Label("CREATOR REGIONS", 16, "#202A34"));
+        toolColumn.AddChild(Note(
+            "Draw a paragraph or other major text block here. After intake it becomes a clone-safe object that can be dragged, scaled, and rotated over the playfield."));
+        toolColumn.AddChild(ActionButton("Draw Paragraph Object", () => _canvas.Mode = WorkshopEditMode.AddParagraph));
         toolColumn.AddChild(Note(
             "Creator-drawn gameplay regions will live on this layer without exposing the internal word map or changing the source pixels."));
 
         Control spacer = new() { SizeFlagsVertical = SizeFlags.ExpandFill };
         toolColumn.AddChild(spacer);
         Button commit = ActionButton("Use Snapshot Region", Commit);
-        commit.AddThemeStyleboxOverride("normal", Style("#FF2BD6", 7));
-        commit.AddThemeColorOverride("font_color", Colors.White);
+        commit.ThemeTypeVariation = "DackPrimaryButton";
         toolColumn.AddChild(commit);
 
         PanelContainer footer = Panel("#202A34");
@@ -145,7 +157,11 @@ public partial class SnapshotWorkshop : Control
             _status.Text = $"Automatic analysis found {_canvas.OverlapCount} overlapping word faces. Refresh the Snapshot analysis before using this region.";
             return;
         }
-        CommitRequested?.Invoke(new SnapshotWorkshopCommit(_canvas.ApplicationBoundary, regions));
+        CommitRequested?.Invoke(new SnapshotWorkshopCommit(
+            _canvas.ApplicationBoundary,
+            regions,
+            _canvas.GetParagraphs(),
+            _platformerFloor.ButtonPressed));
     }
 
     private void OnSelectionChanged(Rect2I? bounds)
@@ -165,7 +181,7 @@ public partial class SnapshotWorkshop : Control
     private static PanelContainer Panel(string color)
     {
         PanelContainer panel = new();
-        panel.AddThemeStyleboxOverride("panel", Style(color, 0));
+        panel.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(color, "#465765", 0, 1));
         return panel;
     }
 
@@ -177,10 +193,6 @@ public partial class SnapshotWorkshop : Control
             CustomMinimumSize = new Vector2(38, 34),
             SizeFlagsHorizontal = SizeFlags.ShrinkBegin
         };
-        button.AddThemeStyleboxOverride("normal", Style("#FFFFFF", 6));
-        button.AddThemeStyleboxOverride("hover", Style("#EAF2FF", 6));
-        button.AddThemeStyleboxOverride("pressed", Style("#D9E8FF", 6));
-        button.AddThemeColorOverride("font_color", new Color("#202A34"));
         button.Pressed += action;
         return button;
     }
@@ -196,6 +208,7 @@ public partial class SnapshotWorkshop : Control
     private static Label Note(string text)
     {
         Label label = Label(text, 12, "#4C5965");
+        label.ThemeTypeVariation = "DackMutedLabel";
         label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         return label;
     }
@@ -224,12 +237,14 @@ public enum WorkshopEditMode
     MovePoint,
     ApplicationBoundary,
     AddWord,
-    SplitWord
+    SplitWord,
+    AddParagraph
 }
 
 public partial class SnapshotWorkshopCanvas : Control
 {
     private readonly List<Rect2I> _regions = [];
+    private readonly List<Rect2I> _paragraphs = [];
     private Texture2D? _texture;
     private Vector2I _sourceSize;
     private float _zoom = 1f;
@@ -288,6 +303,7 @@ public partial class SnapshotWorkshopCanvas : Control
         _texture = texture;
         _sourceSize = sourceSize;
         _applicationBoundary = ClampBoundary(applicationBoundary);
+        _paragraphs.Clear();
         SetRegions(regions);
         _fitPending = true;
         CallDeferred(nameof(FitImage));
@@ -304,6 +320,7 @@ public partial class SnapshotWorkshopCanvas : Control
     }
 
     public Rect2I[] GetRegions() => _regions.OrderBy(rect => rect.Position.Y).ThenBy(rect => rect.Position.X).ToArray();
+    public Rect2I[] GetParagraphs() => _paragraphs.ToArray();
 
     public void FitImage()
     {
@@ -451,6 +468,17 @@ public partial class SnapshotWorkshopCanvas : Control
         DrawTextureRect(_texture, imageRect, false);
 
         DrawApplicationBoundary();
+        foreach (Rect2I paragraph in _paragraphs)
+        {
+            Rect2 rect = ToScreen(paragraph);
+            DrawRect(rect, new Color("#5CB8A7"), false, 2.2f);
+            DrawString(ThemeDB.FallbackFont, rect.Position + new Vector2(4f, 16f), "PARAGRAPH OBJECT", HorizontalAlignment.Left, -1f, 12, new Color("#5CB8A7"));
+        }
+        if (_dragMode == 7 && _draft.Size.LengthSquared() > 0f)
+        {
+            Rect2 draftScreen = new(_offset + _draft.Position * _zoom, _draft.Size * _zoom);
+            DrawRect(draftScreen, new Color("#FFF0A8"), false, 2f);
+        }
     }
 
     private void DrawVariableWordGrid()
@@ -619,6 +647,13 @@ public partial class SnapshotWorkshopCanvas : Control
             _draft = new Rect2(source, Vector2.Zero);
             return;
         }
+        if (_mode == WorkshopEditMode.AddParagraph)
+        {
+            _dragMode = 7;
+            _dragStartSource = source;
+            _draft = new Rect2(source, Vector2.Zero);
+            return;
+        }
         if (_mode == WorkshopEditMode.SplitWord)
         {
             int hit = FindRegion(source);
@@ -652,7 +687,7 @@ public partial class SnapshotWorkshopCanvas : Control
             return;
         }
         Vector2 source = ToSource(screen);
-        if (_dragMode == 4)
+        if (_dragMode is 4 or 7)
         {
             _draft = RectFromPoints(_dragStartSource, source);
             QueueRedraw();
@@ -698,6 +733,18 @@ public partial class SnapshotWorkshopCanvas : Control
             }
             _draft = new Rect2();
             Mode = WorkshopEditMode.Select;
+        }
+        else if (_dragMode == 7)
+        {
+            Rect2 rect = RectFromPoints(_dragStartSource, ToSource(screen));
+            Rect2I native = ClampToSource(ToRect2I(rect));
+            if (native.Size.X >= 12 && native.Size.Y >= 8)
+            {
+                _paragraphs.Add(native);
+                RegionsChanged?.Invoke();
+            }
+            _draft = new Rect2();
+            Mode = WorkshopEditMode.ApplicationBoundary;
         }
         else if (_dragMode is 1 or 2 or 5 or 6)
             RegionsChanged?.Invoke();

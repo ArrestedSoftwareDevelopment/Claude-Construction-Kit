@@ -535,7 +535,14 @@ Work may proceed in thin vertical slices, but R0 observability/fixtures, the can
 
 ### R6 — Live Desktop and Two-Monitor Product Spike
 
-- First complete the Godot multi-window presentation spike over the existing Snapshot session; separately complete the Windows capture-backend spike; then integrate them.
+- First complete LO-0 from the Live Desktop Overlay Pipeline: a transparent,
+  borderless, passive click-through surface on source monitor 0, global pointer
+  coordinates, a diagnostic Desk Cat, a true process-global Boss command, and
+  guaranteed passthrough teardown. This spike captures no desktop pixels and
+  performs no OCR or analysis.
+- Treat presentation liveness, interaction liveness, and semantic liveness as
+  independent policies under ADR-0016.
+- Then complete the Godot multi-window presentation spike over the existing Snapshot session; separately complete the Windows capture-backend spike; then integrate them.
 - Add capability-declaring monitor/window/region providers, using Windows Graphics Capture for consent-oriented window/display selection and Desktop Duplication where monitor dirty/move/cursor metadata or performance justifies it.
 - Normalize all coordinates through explicit source, Snapshot, playfield, window, monitor, and DPI transforms.
 - Debounce boundary changes and update only affected environment regions.

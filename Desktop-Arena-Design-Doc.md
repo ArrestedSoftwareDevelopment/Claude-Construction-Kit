@@ -277,6 +277,7 @@ The same pattern applies to `BRIDGE`, `CONVEYOR`, `ELEVATOR`, `DOOR`, `CHECKPOIN
 
 - **Snapshot Clone Mode (engine baseline):** the desktop, window, region, or image is cloned once and frozen as a static background/level asset. It is deterministic, shareable, safe, and works with any visible file.
 - **Manual-refresh Desktop Mode (second):** DACK renders a cloned playfield beside the desktop or a transparent overlay above it. It captures once, then stays on the immutable Snapshot and mutable clone until the creator explicitly chooses **Refresh Source**. A lightweight source-change badge may advise the creator, but no capture, analysis, OCR, or geometry transaction runs automatically. The game may *simulate* a window being breached, disabled, or closed inside the clone; it never sends that action to the real window.
+- **Overlay-only Desktop Toy Mode (parallel second path):** DACK may render actors, lights, effects, and HUD through a transparent, click-through surface over the real desktop without capturing desktop pixels at all. Pointer/window signals can be live while text/OCR/icon geometry remains absent or bound to an explicitly refreshed frozen Snapshot. Presentation liveness, interaction liveness, and semantic liveness are independent policies under ADR-0016.
 - **Native Document Mode (later):** a supported, sandboxed importer derives geometry from a cloned file's structure. This is enhancement, not the universal compatibility layer.
 - **Live Document Mode (later, explicit refresh first):** DACK may observe accessible text, selection, save, and layout signals to show a non-invasive "Refresh available" advisory, but the cloned level updates only after creator approval. Continuous near-real-time updates remain an opt-in experiment. The game never writes into the document. An app-specific add-in is considered only after a demonstrated use case cannot be served by capture/UIA.
 
@@ -514,6 +515,8 @@ The product UI groups construction by **view/control family**, then offers named
 | Ambient / Desktop Toybox | low-intensity workers, creatures, gardens, reactive presets |
 
 [`docs/DACK-Top-Level-Menu-Plan.md`](docs/DACK-Top-Level-Menu-Plan.md) is authoritative for menu taxonomy.
+
+The flagship Ambient toy is a non-demanding **Desk Pet**. Its first interaction is optional **Laser Pointer Chase**: a virtual playfield target becomes ordinary movement intent, and the actor notices, stalks, chases, pounces, searches, and loses interest through reusable Behavior Cards. It respects the same terrain, physics, perception, pause, Boss Key, accessibility, and source-clone safety rules as every other actor; it never moves the Windows pointer or injects clicks into the underlying application. The detailed contract is in [`docs/DACK-Ambient-Toys-and-Desk-Pets.md`](docs/DACK-Ambient-Toys-and-Desk-Pets.md).
 
 ### 9.1 Side View: Platformer / Climber
 
@@ -977,6 +980,7 @@ The simulation uses a fixed clock for predictable construction-kit behavior and 
 - **Core engine, toolkits, and the DACK Player: permissive open-source license (MIT or Apache-2.0)** — lowers the bar for contributors and downstream embedding, matching the spirit of the ACS/SEUCK community-tool lineage.
 - **Community-contributed toolkits, presets, skins, and later sandboxed importers** live in their own repos/plugin packages, each with a declared compatible license.
 - **Playsets are separate from the app's license.** A creator chooses how to license/share the cloned visual/text content and assets in a playset. DACK never assumes that a visible document or app screen is lawful to redistribute merely because it could be captured.
+- **Credit every known creator, required or not.** Provenance records distinguish legally required attribution, creator-requested acknowledgement, and voluntary courtesy credit, but DACK's visible Credits experience includes all three. Generated builds and playsets carry the relevant subset forward; credit never substitutes for redistribution permission.
 
 ### 14.2 Repository Structure
 
@@ -1025,6 +1029,7 @@ The simulation uses a fixed clock for predictable construction-kit behavior and 
 - **Drag-create-edit loop.** Shelf interaction must be one fluid gesture: drag from shelf → preview snaps/aligns on playfield → release to place → handles appear → inspector opens. Handles are direct manipulation first (flipper sweep arcs, ramp splines, ladder endpoints, bumper radius, laser beam width, spawn range, patrol path) with numeric fields as backup.
 
 - **Live Desktop pivot.** The editor should treat static captures as one source provider and Live Desktop as the main engine validation path. Live Desktop needs a source/capture panel for monitor/window/region selection, freeze/explicit-refresh controls, geometry-update policy, overlay vs. two-monitor clone staging, and a visible "live source active" indicator. Snapshot Clone Mode remains valuable for reproducible tests and shareable playsets, but it cannot be the only authoring surface.
+- **Desktop Toy overlay first.** The first Live Desktop validation is the narrower LO-0 overlay gate: one transparent, borderless, click-through, globally Boss-safe presentation on source monitor 0, driven by the same session and simulation as the Cockpit. It must prove pointer-coordinate input and noninterference without Windows capture, OCR, UIA, or semantic refresh. The detailed sequence is `docs/DACK-Live-Desktop-Overlay-Pipeline.md`.
 
 ### 15.1 Normative Interaction Contract
 

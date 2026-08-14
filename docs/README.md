@@ -1,6 +1,6 @@
 # DACK Documentation Map
 
-- **Review baseline:** 2026-08-05
+- **Review baseline:** 2026-08-14
 - **Purpose:** separate product intent, binding decisions, data contracts, implementation order, current RAD behavior, and idea banks so every note does not become an equal-priority promise.
 
 DACK is now large enough that “the docs” are a small system. Read them by authority and responsibility rather than chronology. A document may be accurate but non-normative; a toolkit inventory does not schedule itself merely by containing a compelling feature.
@@ -37,7 +37,9 @@ When implementation and target design differ, keep both statements but label the
 | Card definition/instance/override/dependency resolution | [ADR-0014](adr/ADR-0014-card-definition-instance-and-dependency-contract.md) | Object Attribute Model and UI Redesign Inspector rules |
 | Object units and family-specific attributes | [Object Attribute Model](DACK-Object-Attribute-Model.md) | Card contract and toolkit notes |
 | Simulation clock, mode semantics, and physics authority | [ADR-0015](adr/ADR-0015-simulation-clock-and-physics-authority.md) | Optimization Plan and toolkit physics notes |
+| Transparent overlay, live input signals, and semantic-refresh separation | [ADR-0016](adr/ADR-0016-live-overlay-and-semantic-liveness-separation.md) | Live Desktop Overlay and Live Capture plans |
 | Asset rights and shipping eligibility | [`dack/assets/ASSET_PROVENANCE.md`](../dack/assets/ASSET_PROVENANCE.md) | Asset intake/audit documents |
+| Consolidated creator acknowledgements | [`dack/assets/ASSET_CREDITS.md`](../dack/assets/ASSET_CREDITS.md) | Generated/reconciled from the same provenance records; includes required and courtesy credits |
 | Runnable controls, known limitations, smoke test | [`dack/README.md`](../dack/README.md) | Current source tree |
 
 ## Status Language
@@ -65,14 +67,20 @@ Every substantial future documentation pass should use these labels consistently
 | [`DACK-GUI-Architecture.md`](DACK-GUI-Architecture.md) | Product UI architecture | Play/Build/Understand, tabbed cockpit, shelf, inspector, responsive layout |
 | [`DACK-Top-Level-Menu-Plan.md`](DACK-Top-Level-Menu-Plan.md) | Game taxonomy | View/control families, presets, and the Cards/tools they contribute to stable task workspaces |
 | [`DACK-Sprite-Studio-Mini-App.md`](DACK-Sprite-Studio-Mini-App.md) | Character/asset authoring UX | Pick, slice, animate, bind, attack, effects, sounds, boxes |
+| [`DACK-Ambient-Toys-and-Desk-Pets.md`](DACK-Ambient-Toys-and-Desk-Pets.md) | Ambient actor and desk-pet contract | Non-demanding activity, document reactions, laser-pointer chase, performance, safety, and restricted-asset fallback |
 | [`DACK-Brickbat-Builder.md`](DACK-Brickbat-Builder.md) | Brickbat rules/builder contract | Three-ball state, targets, mutation, bonuses, laser, HUD |
 | [`DACK-Asset-Audit-and-Sprite-Animator.md`](DACK-Asset-Audit-and-Sprite-Animator.md) | Asset intake and importer plan | Provenance, source-specific import profiles, curated defaults |
 | [`DACK-Kenney-All-in-One-Intake.md`](DACK-Kenney-All-in-One-Intake.md) | Kenney bundle intake and priority map | Audio-first curation, non-isometric queue, Sound Card contract, CC0 packaging policy |
+| [`DACK-Purchased-Asset-Intake-2026-08-11.md`](DACK-Purchased-Asset-Intake-2026-08-11.md) | Purchased-vault audit | PixelLevel generators, PixelMob animation schema, PixelItem grid fixture, alternate UI assets, and license boundaries |
+| [`DACK-New-Asset-Intake-2026-08-11.md`](DACK-New-Asset-Intake-2026-08-11.md) | New-vault intake and disposition | Urizen/cat grid fixtures, direct-ZIP Tiny RPG intake, Godot cache filtering, legal/export boundaries, and prioritized curation |
+| [`DACK-Importer-Animation-and-Grid-Foundations.md`](DACK-Importer-Animation-and-Grid-Foundations.md) | Implemented reusable foundations | Shared deterministic sprite cells, arbitrary clip sequences/events, seeded maze service, and generated regression audit |
 | [`DACK-Document-Analysis-Fixture-Matrix.md`](DACK-Document-Analysis-Fixture-Matrix.md) | Screenshot/text/video analysis fixtures | Rectangle, icon, grid, background, OCR, mutation, and temporal test expectations |
 | [`DACK-Live-Capture-and-Understanding-Plan.md`](DACK-Live-Capture-and-Understanding-Plan.md) | Live Desktop and scene-understanding plan | Capture contracts, coordinate spaces, incremental updates, geometry/text passes, and safety gates |
+| [`DACK-Live-Desktop-Overlay-Pipeline.md`](DACK-Live-Desktop-Overlay-Pipeline.md) | True desktop-toy overlay plan | Transparent presentation, pointer/window signals, click-through input, semantic refresh separation, Boss safety, and LO-0 through LO-6 gates |
 | [`DACK-Document-Geometry-and-Pagination-Plan.md`](DACK-Document-Geometry-and-Pagination-Plan.md) | Document-native transforms and page flow | Rotated/slanted text blocks, attached ladders and spawn routes, multi-page Word levels, scroll capture and reconciliation |
 | [`DACK-Level-Snapshot-Format.md`](DACK-Level-Snapshot-Format.md) | Level/package contract | Immutable baselines and analyses, authored level data, mutation variants, recovery, safe packs |
 | [`DACK-Object-Attribute-Model.md`](DACK-Object-Attribute-Model.md) | Shared object vocabulary | Cards, common attributes, actor/enemy/toolkit extensions |
+| [`DACK-Actor-Control-and-Perception-Architecture.md`](DACK-Actor-Control-and-Perception-Architecture.md) | Actor simulation boundary | Intent/controllers, reusable Motors, Capabilities, Gameplay Map, FOV/perception, stealth and deterministic updates |
 | [`DACK-Construction-Kit-Inspiration.md`](DACK-Construction-Kit-Inspiration.md) | Reference analysis and design guardrails | SEUCK/ACS lessons, document-native mechanics, definitions vs placed instances |
 
 ## Toolkit and Concept Notes

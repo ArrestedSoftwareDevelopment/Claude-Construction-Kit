@@ -4,6 +4,14 @@
 **Authority:** Companion to [ADR-0009](adr/ADR-0009-shared-snapshot-environment-map.md), [ADR-0012](adr/ADR-0012-snapshot-analysis-clone-state-separation.md), and [ADR-0013](adr/ADR-0013-tile-backed-native-pixel-clone-rendering.md)
 **Scope:** Windows desktop, monitor, window, region, Snapshot, and incremental scene analysis
 
+> **Live overlay boundary (2026-08-14):** This document owns pixel acquisition,
+> Snapshot admission, semantic analysis, and refresh. A true desktop toy can use
+> a transparent live presentation/input surface without continuously capturing
+> or reanalyzing the desktop. That complementary runtime is specified in
+> [DACK Live Desktop Overlay Pipeline](DACK-Live-Desktop-Overlay-Pipeline.md).
+> Presentation liveness, interaction liveness, and semantic liveness are three
+> independent policies.
+
 ## RAD implementation checkpoint — 2026-08-09
 
 > **Importer replacement decision:** The detector-first, rectangle-centric intake sequence in this document is superseded for text intake by [DACK OCR-Guided Snapshot Import Revamp](DACK-OCR-Guided-Snapshot-Import-Revamp.md). The replacement uses structured page-layout OCR plus native-pixel validation to build one planar line/point mesh. Paragraph/structural regions remain separate layers; blank space can never become an automatic object. This document remains authoritative for capture ownership, immutable Snapshots, Working Clone separation, refresh policy, performance/safety boundaries, and the broader environment model.
@@ -192,6 +200,13 @@ While in `Editing` or `Playing`, the source frame, analysis, OCR cache, and regi
 If DACK can cheaply observe that the selected window moved, resized, closed, or changed, it may show a non-invasive `Source changed - Refresh available` badge. This advisory must not capture pixels, invalidate gameplay, or alter the clone.
 
 `Refresh Source` is a deliberate creator command in the shared File/Source command surface, with review in Understand/Intake. It pauses Play if necessary, retains the current clone, captures a temporary `RefreshCandidate`, analyzes it off the active game path, and shows a diff of added, moved, deleted, and uncertain regions. The creator chooses `Apply as New Snapshot`, `Rebind and Apply`, or `Discard`.
+
+The August 2026 RAD now implements the first monitor-only proof of this contract:
+`Ctrl+Alt+R` hides/excludes DACK's monitor-0 overlay, captures one native frame,
+admits and analyzes a separate candidate, and presents an Apply/Keep Current
+summary. Apply atomically commits and rebinds; every cancellation path preserves
+the prior Snapshot and map. This proof intentionally precedes the final provider,
+background-job, visual-diff, source-picker, and lineage/rebind services.
 
 Applying creates a new Snapshot/version while preserving the prior Snapshot and mutation history. Only source bindings with confident matches migrate automatically; uncertain ladders, routes, actors, and goals are flagged for review. Candidate OCR and analysis jobs carry the candidate source version and are discarded if the candidate is rejected or superseded.
 

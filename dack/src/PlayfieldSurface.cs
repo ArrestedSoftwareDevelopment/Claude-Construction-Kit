@@ -8,6 +8,12 @@ using System.Text.Json;
 namespace Dack;
 
 public readonly record struct PlayfieldAnalysisTarget(string RegionId, AnalysisRegionKind Kind, Rect2 Bounds);
+public sealed record LiveTextSurfaceMap(
+    string SnapshotId,
+    string AnalysisRevisionId,
+    Vector2I PixelSize,
+    Rect2I ApplicationBoundary,
+    Rect2I[] LineSurfaces);
 public sealed record SnapshotWorkshopSource(
     Texture2D Texture,
     Vector2I PixelSize,
@@ -27,6 +33,7 @@ public partial class PlayfieldSurface : Control
     private readonly PsychedelicEffects _letterEffects = new();
     private readonly List<WorldObject> _placedWorldObjects = [];
     private readonly List<RegionObjectVisual> _regionObjects = [];
+    private readonly Dictionary<WorldObject, Vector2> _rollingBarrelRuntimeCenters = [];
     private readonly RandomNumberGenerator _placementRandom = new();
     private Vector2[] _playerShotPositions = [];
     private Vector2[] _enemyShotPositions = [];
@@ -76,7 +83,9 @@ public partial class PlayfieldSurface : Control
         get => _letterEffects.OnomatopoeiaEnabled;
         set => _letterEffects.OnomatopoeiaEnabled = value;
     }
-    public Rect2 PlayBounds => _capturedPage is not null ? GetCapturedPageDrawRect(_capturedPage) : new Rect2(Vector2.Zero, Size);
+    public Rect2 PlayBounds => _capturedPage?.Analysis.TextMesh is { } mesh
+        ? new Rect2(mesh.ApplicationBoundary.Position, mesh.ApplicationBoundary.Size)
+        : _capturedPage is not null ? GetCapturedPageDrawRect(_capturedPage) : new Rect2(Vector2.Zero, Size);
     public event Action<string>? WorldObjectSelectionChanged;
     public event Action<WorldObject?>? WorldObjectSelectionObjectChanged;
     public event Action<WorldObject?>? WorldObjectInspectionRequested;
@@ -100,16 +109,21 @@ public partial class PlayfieldSurface : Control
         if (loaded is null)
             return false;
 
-        _capturedPage = loaded;
-        _assessment = new AnalysisAssessmentSession(loaded.Baseline.Id, loaded.Analysis.Id, loaded.Analysis.AlgorithmVersion);
+        CommitCapturedPage(loaded);
+        return true;
+    }
+
+    public void CommitCapturedPage(CapturedPageFrame capturedPage)
+    {
+        _capturedPage = capturedPage;
+        _assessment = new AnalysisAssessmentSession(capturedPage.Baseline.Id, capturedPage.Analysis.Id, capturedPage.Analysis.AlgorithmVersion);
         _assessmentCandidateIndex = -1;
         _regionObjects.Clear();
         _selectedRegionObjectIndex = -1;
         _regionObjectDragMode = -1;
         Ocr.ResetRegions();
-        SeedStructuredOcrLabels(loaded);
+        SeedStructuredOcrLabels(capturedPage);
         QueueRedraw();
-        return true;
     }
 
     public override void _Ready()
@@ -378,6 +392,90 @@ public partial class PlayfieldSurface : Control
         return true;
     }
 
+    public bool TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? map)
+    {
+        map = null;
+        if (_capturedPage is null)
+            return false;
+
+        AnalysisRevision analysis = _capturedPage.Analysis;
+        // Word cells are the authoritative horizontal extent. Broad Line
+        // parents can legitimately describe a whole UI row/container and must
+        // not become invisible full-width cat platforms.
+        Rect2I[] lines = analysis.TextMesh is { } mesh
+            ? BuildTextMeshLineSurfaces(mesh)
+            : [];
+
+        if (lines.Length == 0)
+            lines = analysis.OfKind(AnalysisRegionKind.Line)
+                .Select(region => region.Bounds)
+                .Where(bounds => bounds.Size.X >= 4 && bounds.Size.Y >= 3)
+                .OrderBy(bounds => bounds.Position.Y)
+                .ThenBy(bounds => bounds.Position.X)
+                .ToArray();
+
+        if (lines.Length == 0)
+            return false;
+
+        Rect2I boundary = analysis.TextMesh?.ApplicationBoundary
+            ?? new Rect2I(Vector2I.Zero, _capturedPage.PixelSize);
+        map = new LiveTextSurfaceMap(
+            _capturedPage.Baseline.Id,
+            analysis.Id,
+            _capturedPage.PixelSize,
+            boundary,
+            lines);
+        return true;
+    }
+
+    private static Rect2I MergeRects(Rect2I left, Rect2I right)
+    {
+        int x1 = Math.Min(left.Position.X, right.Position.X);
+        int y1 = Math.Min(left.Position.Y, right.Position.Y);
+        int x2 = Math.Max(left.End.X, right.End.X);
+        int y2 = Math.Max(left.End.Y, right.End.Y);
+        return new Rect2I(x1, y1, x2 - x1, y2 - y1);
+    }
+
+    private static Rect2I[] BuildTextMeshLineSurfaces(TextMeshRevision mesh)
+    {
+        List<Rect2I> surfaces = [];
+        foreach (IGrouping<string, TextMeshWord> group in mesh.Words
+                     .Where(word => word.CellBounds.Size.X >= 2 && word.CellBounds.Size.Y >= 2)
+                     .GroupBy(word => string.IsNullOrWhiteSpace(word.LineId) ? $"word:{word.Id}" : word.LineId))
+        {
+            TextMeshWord[] words = group.OrderBy(word => word.CellBounds.Position.X).ToArray();
+            if (words.Length == 0)
+                continue;
+
+            int[] heights = words.Select(word => word.CellBounds.Size.Y).OrderBy(value => value).ToArray();
+            float localHeight = heights[heights.Length / 2];
+            float splitGap = Mathf.Max(14f, localHeight * 1.8f);
+            Rect2I segment = words[0].CellBounds;
+            for (int i = 1; i < words.Length; i++)
+            {
+                Rect2I next = words[i].CellBounds;
+                int gap = next.Position.X - segment.End.X;
+                if (gap > splitGap)
+                {
+                    surfaces.Add(segment);
+                    segment = next;
+                }
+                else
+                {
+                    segment = MergeRects(segment, next);
+                }
+            }
+            surfaces.Add(segment);
+        }
+
+        return surfaces
+            .Where(bounds => bounds.Size.X >= 4 && bounds.Size.Y >= 3)
+            .OrderBy(bounds => bounds.Position.Y)
+            .ThenBy(bounds => bounds.Position.X)
+            .ToArray();
+    }
+
     public bool ApplyConfirmedWordRegions(Rect2I applicationBoundary, IReadOnlyList<Rect2I> wordRegions)
     {
         if (_capturedPage is null || wordRegions.Count == 0)
@@ -549,6 +647,43 @@ public partial class PlayfieldSurface : Control
         _regionObjectDragMode = -1;
         WorldObjectChanged?.Invoke("Transformable region objects cleared");
         QueueRedraw();
+    }
+
+    public int PromoteCreatorParagraphs(IEnumerable<Rect2I> paragraphs)
+    {
+        if (_capturedPage is null)
+            return 0;
+
+        int promoted = 0;
+        Rect2I sourceBounds = new(Vector2I.Zero, _capturedPage.PixelSize);
+        foreach (Rect2I requested in paragraphs)
+        {
+            Rect2I bounds = requested.Intersection(sourceBounds);
+            if (bounds.Size.X < 12 || bounds.Size.Y < 8)
+                continue;
+
+            AnalysisRegion region = new(
+                $"creator-paragraph-{Guid.NewGuid():N}",
+                AnalysisRegionKind.Paragraph,
+                bounds,
+                [],
+                [],
+                1f);
+            TransformableRegionObject instance = TransformableRegionObject.FromRegion(region);
+            Image crop = _capturedPage.Image.GetRegion(bounds);
+            _regionObjects.Add(new RegionObjectVisual(instance, ImageTexture.CreateFromImage(crop)));
+            promoted++;
+        }
+
+        if (promoted > 0)
+        {
+            _selectedRegionObjectIndex = _regionObjects.Count - 1;
+            _selectedWorldObjectIndex = -1;
+            PublishRegionObjectSelection();
+            WorldObjectChanged?.Invoke($"Promoted {promoted} creator paragraph object(s)");
+            QueueRedraw();
+        }
+        return promoted;
     }
 
     public Rect2[] GetTextObjectRegions(TextObjectGranularity granularity)
@@ -841,6 +976,7 @@ public partial class PlayfieldSurface : Control
             WorldObjectKind.Coin => new WorldObject(kind, center - new Vector2(unit * 2.1f, unit * 2.1f), center + new Vector2(unit * 2.1f, unit * 2.1f), 0.8f, 0f, 0f, 5f, MarkerRole.None, true, false, default, 0.96f),
             WorldObjectKind.Gem => new WorldObject(kind, center - new Vector2(unit * 2.4f, unit * 2.4f), center + new Vector2(unit * 2.4f, unit * 2.4f), 0.8f, 0f, 0f, 5f, MarkerRole.None, true, false, default, 0.96f),
             WorldObjectKind.Barricade => new WorldObject(kind, center + new Vector2(-unit * 7f, unit * 4f), center + new Vector2(unit * 7f, unit * 4f), 1.6f, 0f, 0f, 5f, MarkerRole.None, true, false, default, 0.92f),
+            WorldObjectKind.RollingBarrel => new WorldObject(kind, center, center + new Vector2(unit * 2.5f, 0f), 1.0f, 12f, 0f, 5f, MarkerRole.None, true, false, default, 0.96f),
             _ => new WorldObject(kind, center - new Vector2(unit * 8f, 0), center + new Vector2(unit * 8f, 0), 0.8f)
         };
 
@@ -1019,6 +1155,20 @@ public partial class PlayfieldSurface : Control
         return ObjectsOfKind(WorldObjectKind.Barricade).ToArray();
     }
 
+    public WorldObject[] GetRollingBarrels() => ObjectsOfKind(WorldObjectKind.RollingBarrel).ToArray();
+
+    public void SetRollingBarrelRuntimeCenter(WorldObject barrel, Vector2 center)
+    {
+        _rollingBarrelRuntimeCenters[barrel] = center;
+        QueueRedraw();
+    }
+
+    public void ClearRollingBarrelRuntimeCenters()
+    {
+        _rollingBarrelRuntimeCenters.Clear();
+        QueueRedraw();
+    }
+
     public bool IsTouchingLadder(Rect2 actorBounds)
     {
         if (Mode != PlatformerMode.Vertical)
@@ -1032,6 +1182,26 @@ public partial class PlayfieldSurface : Control
 
         if (_capturedPage is not null)
             return IsTouchingTextCrawlSurface(actorBounds);
+
+        return false;
+    }
+
+    public bool TryGetLadderClimbCenter(Rect2 actorBounds, out float centerX)
+    {
+        centerX = actorBounds.GetCenter().X;
+        if (Mode != PlatformerMode.Vertical)
+            return false;
+
+        Rect2 forgivingBounds = actorBounds.Grow(TextUnitPixels * 0.35f);
+        foreach (WorldObject ladder in GetLadders())
+        {
+            Rect2 ladderRect = LadderRect(ladder);
+            if (!ladderRect.Intersects(forgivingBounds, true))
+                continue;
+
+            centerX = ladderRect.GetCenter().X;
+            return true;
+        }
 
         return false;
     }
@@ -1172,7 +1342,7 @@ public partial class PlayfieldSurface : Control
             if (selected.Kind == WorldObjectKind.EnemySpawnPoint)
                 return selected with { ThicknessUnits = Mathf.Clamp(Mathf.Round(thicknessUnits), 1f, 10f) };
 
-            float maxThickness = selected.Kind == WorldObjectKind.Ladder ? 2.5f : 3.0f;
+            float maxThickness = selected.Kind == WorldObjectKind.Ladder ? 4.0f : 3.0f;
             return selected with { ThicknessUnits = Mathf.Clamp(thicknessUnits, 0.3f, maxThickness) };
         });
     }
@@ -1656,6 +1826,9 @@ public partial class PlayfieldSurface : Control
         foreach (WorldObject barricade in ObjectsOfKind(WorldObjectKind.Barricade))
             DrawBarricade(barricade);
 
+        foreach (WorldObject barrel in ObjectsOfKind(WorldObjectKind.RollingBarrel))
+            DrawRollingBarrel(barrel);
+
         DrawSelectedWorldObjectHandles();
     }
 
@@ -1682,7 +1855,7 @@ public partial class PlayfieldSurface : Control
             if (worldObject.Kind == WorldObjectKind.Elevator)
             {
                 (Vector2 rangeTop, Vector2 rangeBottom) = ElevatorRangeHandles(worldObject);
-                if (HandleRect(rangeTop).HasPoint(position) || HandleRect(rangeBottom).HasPoint(position))
+                if (ElevatorRangeHandleRect(rangeTop).HasPoint(position) || ElevatorRangeHandleRect(rangeBottom).HasPoint(position))
                 {
                     _selectedWorldObjectIndex = i;
                     _draggedHandle = 3;
@@ -1742,7 +1915,7 @@ public partial class PlayfieldSurface : Control
             if (worldObject.Kind == WorldObjectKind.Elevator)
             {
                 (Vector2 rangeTop, Vector2 rangeBottom) = ElevatorRangeHandles(worldObject);
-                rangeHandleHit = HandleRect(rangeTop).HasPoint(position) || HandleRect(rangeBottom).HasPoint(position);
+                rangeHandleHit = ElevatorRangeHandleRect(rangeTop).HasPoint(position) || ElevatorRangeHandleRect(rangeBottom).HasPoint(position);
             }
             if (!WorldObjectBodyHitTest(worldObject, position)
                 && !HandleRect(worldObject.Start).HasPoint(position)
@@ -1802,10 +1975,13 @@ public partial class PlayfieldSurface : Control
     private float WorldObjectPickRadius(WorldObject worldObject)
     {
         float thickness = worldObject.Kind == WorldObjectKind.Ladder
-            ? Mathf.Clamp(worldObject.ThicknessUnits, 0.6f, 2.5f)
+            ? Mathf.Clamp(worldObject.ThicknessUnits, 0.6f, 4.0f)
             : worldObject.ThicknessUnits;
 
-        return Mathf.Clamp(TextUnitPixels * thickness * 0.55f, 6f, TextUnitPixels * 1.35f);
+        float radius = Mathf.Clamp(TextUnitPixels * thickness * 0.55f, 6f, TextUnitPixels * 2.1f);
+        return worldObject.Kind == WorldObjectKind.Elevator
+            ? Mathf.Max(radius, Mathf.Clamp(TextUnitPixels * 1.55f, 14f, 24f))
+            : radius;
     }
 
     private void DragSelectedHandle(Vector2 position)
@@ -1880,6 +2056,12 @@ public partial class PlayfieldSurface : Control
     private Rect2 HandleRect(Vector2 point)
     {
         float radius = Mathf.Max(7f, TextUnitPixels * 0.9f);
+        return new Rect2(point - new Vector2(radius, radius), new Vector2(radius * 2f, radius * 2f));
+    }
+
+    private Rect2 ElevatorRangeHandleRect(Vector2 point)
+    {
+        float radius = Mathf.Clamp(TextUnitPixels * 1.8f, 14f, 26f);
         return new Rect2(point - new Vector2(radius, radius), new Vector2(radius * 2f, radius * 2f));
     }
 
@@ -2464,8 +2646,8 @@ public partial class PlayfieldSurface : Control
 
     private float LadderHalfWidthPixels(WorldObject ladder)
     {
-        float cappedThickness = Mathf.Clamp(ladder.ThicknessUnits, 0.6f, 2.5f);
-        return Mathf.Clamp(TextUnitPixels * cappedThickness * 0.5f, TextUnitPixels * 0.55f, TextUnitPixels * 1.35f);
+        float cappedThickness = Mathf.Clamp(ladder.ThicknessUnits, 0.6f, 4.0f);
+        return Mathf.Clamp(TextUnitPixels * cappedThickness * 0.5f, TextUnitPixels * 0.55f, TextUnitPixels * 2.1f);
     }
 
     private void DrawRamp(WorldObject ramp)
@@ -2622,6 +2804,23 @@ public partial class PlayfieldSurface : Control
         DrawCircle(center, radius * 0.64f, new Color("#FFF0A8", body.A * 0.92f));
         DrawCircle(center, radius, new Color("#202A34", body.A * 0.70f), false, 1.4f);
         DrawString(ThemeDB.FallbackFont, center + new Vector2(-radius * 0.42f, radius * 0.38f), "$", HorizontalAlignment.Center, radius * 0.84f, 13, new Color("#202A34", body.A));
+    }
+
+    private void DrawRollingBarrel(WorldObject barrel)
+    {
+        Vector2 center = !EditorMode && _rollingBarrelRuntimeCenters.TryGetValue(barrel, out Vector2 runtimeCenter)
+            ? runtimeCenter
+            : barrel.Center;
+        float radius = Mathf.Clamp(barrel.Start.DistanceTo(barrel.End), TextUnitPixels * 1.5f, TextUnitPixels * 4f);
+        Color wood = barrel.Styled(new Color("#8A5A37"));
+        DrawCircle(center + new Vector2(3f, 4f), radius + 2f, new Color(0f, 0f, 0f, 0.25f));
+        DrawCircle(center, radius, wood);
+        DrawCircle(center, radius * 0.72f, new Color("#C68A52", wood.A));
+        DrawCircle(center, radius, new Color("#202A34", wood.A), false, 2f);
+        float angle = center.X / Mathf.Max(radius, 1f);
+        Vector2 spoke = Vector2.Right.Rotated(angle) * radius * 0.7f;
+        DrawLine(center - spoke, center + spoke, new Color("#202A34", wood.A * 0.8f), 2f, true);
+        DrawCircle(center, radius * 0.15f, new Color("#202A34", wood.A));
     }
 
     private void DrawGem(WorldObject gem)

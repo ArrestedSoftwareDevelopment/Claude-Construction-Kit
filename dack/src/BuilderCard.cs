@@ -39,7 +39,7 @@ public partial class BuilderCard : PanelContainer
         CustomMinimumSize = new Vector2(StandardWidth, StandardHeight);
         SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
         SizeFlagsVertical = SizeFlags.ShrinkBegin;
-        AddThemeStyleboxOverride("panel", CardStyle("#FFF8E8", "#5CB8A7"));
+        AddThemeStyleboxOverride("panel", CardStyle(DackUiTheme.Card.ToHtml(), DackUiTheme.Teal.ToHtml()));
 
         MarginContainer margin = new()
         {
@@ -59,7 +59,7 @@ public partial class BuilderCard : PanelContainer
         root.AddChild(top);
 
         Label badge = Text(definition.Kind.Replace('-', ' ').ToUpperInvariant(), "#202A34", 9);
-        badge.AddThemeColorOverride("font_color", new Color("#FF5C35"));
+        badge.AddThemeColorOverride("font_color", DackUiTheme.Magenta);
         top.AddChild(badge);
 
         Label titleLabel = Text(definition.Title, "#202A34", 13);
@@ -121,7 +121,7 @@ public partial class BuilderCard : PanelContainer
     {
         PanelContainer preview = new();
         preview.CustomMinimumSize = new Vector2(210, 58);
-        preview.AddThemeStyleboxOverride("panel", CardStyle("#FFF8E8", "#FF5C35"));
+        preview.AddThemeStyleboxOverride("panel", CardStyle(DackUiTheme.Card.ToHtml(), DackUiTheme.Magenta.ToHtml()));
         MarginContainer margin = new()
         {
             OffsetLeft = 10,

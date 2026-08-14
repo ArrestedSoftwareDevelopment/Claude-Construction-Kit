@@ -32,7 +32,7 @@ public partial class CardSlot : PanelContainer
         StyleBoxFlat style = new()
         {
             BgColor = new Color("#EEF4F3"),
-            BorderColor = new Color("#5CB8A7"),
+            BorderColor = DackUiTheme.Teal,
             BorderWidthLeft = 2,
             BorderWidthTop = 2,
             BorderWidthRight = 2,

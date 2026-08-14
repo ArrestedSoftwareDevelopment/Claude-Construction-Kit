@@ -1,0 +1,13 @@
+ToffeeCraft Cat User Interface
+
+Source: https://toffeecraft.itch.io/cat-user-interface
+Downloaded source file: CatUIFree.zip / free.png
+
+The source page states that the asset may be used for personal or commercial
+projects and may be modified, adapted, or edited. It may be incorporated into
+games, multimedia projects, and other productions. Redistribution or resale of
+the asset as a standalone product is prohibited; it must be part of a larger
+project or product.
+
+This local notice is a project-maintainer summary, not a replacement for the
+creator's terms at the source URL.
