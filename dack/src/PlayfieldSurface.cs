@@ -1171,27 +1171,18 @@ public partial class PlayfieldSurface : Control
 
     public bool IsTouchingLadder(Rect2 actorBounds)
     {
-        if (Mode != PlatformerMode.Vertical)
-            return false;
-
         foreach (WorldObject ladder in GetLadders())
         {
             if (ActorTouchesLadder(actorBounds, ladder))
                 return true;
         }
 
-        if (_capturedPage is not null)
-            return IsTouchingTextCrawlSurface(actorBounds);
-
-        return false;
+        return IsTouchingTextClimbSurface(actorBounds);
     }
 
     public bool TryGetLadderClimbCenter(Rect2 actorBounds, out float centerX)
     {
         centerX = actorBounds.GetCenter().X;
-        if (Mode != PlatformerMode.Vertical)
-            return false;
-
         Rect2 forgivingBounds = actorBounds.Grow(TextUnitPixels * 0.35f);
         foreach (WorldObject ladder in GetLadders())
         {
@@ -1211,9 +1202,9 @@ public partial class PlayfieldSurface : Control
         return LadderRect(ladder).Intersects(actorBounds, true);
     }
 
-    private bool IsTouchingTextCrawlSurface(Rect2 actorBounds)
+    public bool IsTouchingTextClimbSurface(Rect2 actorBounds)
     {
-        if (!TextCrawlEnabled || Mode != PlatformerMode.Vertical)
+        if (!TextCrawlEnabled || _capturedPage is null)
             return false;
 
         Rect2 probe = actorBounds.Grow(TextUnitPixels * 0.6f);
@@ -1298,6 +1289,20 @@ public partial class PlayfieldSurface : Control
             return null;
 
         return _placedWorldObjects[_selectedWorldObjectIndex];
+    }
+
+    public bool SelectWorldObject(string instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            return false;
+        int index = _placedWorldObjects.FindIndex(item => item.InstanceId.Equals(instanceId, StringComparison.Ordinal));
+        if (index < 0)
+            return false;
+        _selectedWorldObjectIndex = index;
+        _selectedRegionObjectIndex = -1;
+        PublishWorldObjectSelection();
+        QueueRedraw();
+        return true;
     }
 
     public Rect2? GetGoalBounds()

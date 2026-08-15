@@ -363,6 +363,14 @@ separate controls as short surfaces. Watch Pointer is gaze-only; direct pointer
 pursuit rejects implausibly distant upward intent, while virtual-laser play may
 deliberately route farther vertically.
 
+The first route mapper consumes those same word-bounded segments as immutable
+nodes. It admits only locally plausible walk, jump, close-climb, and drop edges,
+uses a bounded best-first search, and hands the Motor one waypoint rather than a
+whole behavioral script. Routes are recomputed at five-to-six Hz or after a
+material target change, so pointer pursuit reacts quickly without searching the
+screen graph every rendered frame. Failure is harmless: the existing direct
+movement and desktop-floor rules remain the fallback.
+
 ### LO-3 — frozen document alignment
 
 - Bind an explicitly captured Snapshot/Analysis to Desktop coordinates.

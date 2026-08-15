@@ -149,6 +149,16 @@ motor slice, not finished pathfinding: creator-authored ladders, route planning,
 paragraph collision sides, baseline calibration, staleness confirmation, and
 more natural jump selection remain ahead.
 
+**Route-mapping checkpoint (2026-08-14):** the frozen word-surface set now
+builds a bounded navigation graph. Plausible walk, jump, close-climb, and drop
+transitions are weighted edges; a short A*-style search selects only the next
+useful waypoint toward the current pointer or laser intent. It replans at a low
+cadence or when the target moves materially, falls back to direct movement when
+no credible route exists, and never mixes input reading into actor motion. This
+is intentionally the first shared `Intent -> Route -> Motor` slice rather than
+a cat-only behavior hack. Authored ladders, hazards, one-way surfaces, actor
+ability profiles, and multi-step animation anticipation remain later graph data.
+
 ## Performance contract
 
 Ambient must be cheaper than an active game:

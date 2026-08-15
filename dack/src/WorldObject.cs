@@ -1,4 +1,5 @@
 using Godot;
+using System;
 
 namespace Dack;
 
@@ -53,6 +54,7 @@ public sealed record WorldObject(
     float Opacity = 1f
 )
 {
+    public string InstanceId { get; init; } = $"world-{Guid.NewGuid():N}";
     public Vector2 Center => (Start + End) * 0.5f;
     public bool IsMarker => MarkerRole != MarkerRole.None || Kind is WorldObjectKind.Checkpoint or WorldObjectKind.StartPoint or WorldObjectKind.GoalPoint or WorldObjectKind.HiddenSwitch or WorldObjectKind.EnemySpawnPoint;
     public bool IsEditorOnly => !VisibleInPlay || Kind is WorldObjectKind.StartPoint or WorldObjectKind.HiddenSwitch or WorldObjectKind.EnemySpawnPoint;

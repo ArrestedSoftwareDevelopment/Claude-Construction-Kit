@@ -62,14 +62,32 @@ public sealed class EditableSpriteModel
 
     public EditableSpriteModel Fork()
     {
-        Image clone = Image.CreateFromData(
+        return new EditableSpriteModel(CopyPixels());
+    }
+
+    public Image CopyPixels()
+    {
+        return Image.CreateFromData(
             Pixels.GetWidth(),
             Pixels.GetHeight(),
             false,
             Pixels.GetFormat(),
-            Pixels.GetData()
-        );
-        return new EditableSpriteModel(clone);
+            Pixels.GetData());
+    }
+
+    public void ReplacePixels(Image source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.GetWidth() != Pixels.GetWidth() || source.GetHeight() != Pixels.GetHeight())
+            throw new ArgumentException("Replacement sprite pixels must match the editable canvas size.", nameof(source));
+
+        Pixels.SetData(
+            source.GetWidth(),
+            source.GetHeight(),
+            false,
+            source.GetFormat(),
+            source.GetData());
+        PublishChange();
     }
 
     public void SetPixel(Vector2I cell, Color color)

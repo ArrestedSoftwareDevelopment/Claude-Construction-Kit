@@ -14,23 +14,18 @@ public partial class PinballOverlay : Control
     private string _status = "SPACE CHARGES PLUNGER";
     private bool _leftFlipperWasHeld;
     private bool _rightFlipperWasHeld;
-    private Vector2? _manualHudPosition;
-    private Vector2 _hudDragOffset;
-    private bool _hudDragging;
-    private bool _hudEditable;
+    private PinballHudView _hud = null!;
 
     public PlayfieldSurface? Playfield { get; set; }
     public bool Paused { get; set; } = true;
     public bool HudEditable
     {
-        get => _hudEditable;
+        get => _hud?.HudEditable ?? false;
         set
         {
-            _hudEditable = value;
-            MouseFilter = value ? MouseFilterEnum.Stop : MouseFilterEnum.Ignore;
-            if (!value)
-                _hudDragging = false;
-            QueueRedraw();
+            if (_hud is not null)
+                _hud.HudEditable = value;
+            RefreshHud();
         }
     }
 
@@ -40,47 +35,15 @@ public partial class PinballOverlay : Control
     {
         MouseFilter = MouseFilterEnum.Ignore;
         SetProcess(true);
+        PackedScene hudScene = GD.Load<PackedScene>("res://PinballHud.tscn");
+        _hud = hudScene.Instantiate<PinballHudView>();
+        AddChild(_hud);
         ResetGame();
-    }
-
-    public override void _GuiInput(InputEvent @event)
-    {
-        if (!HudEditable)
-            return;
-
-        if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
-        {
-            if (mouseButton.Pressed && GetHudRect().Grow(6f).HasPoint(mouseButton.Position))
-            {
-                _hudDragging = true;
-                _hudDragOffset = mouseButton.Position - GetHudRect().Position;
-                AcceptEvent();
-            }
-            else if (!mouseButton.Pressed && _hudDragging)
-            {
-                _hudDragging = false;
-                AcceptEvent();
-            }
-            return;
-        }
-
-        if (@event is InputEventMouseMotion motion && _hudDragging)
-        {
-            Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
-            Vector2 desired = motion.Position - _hudDragOffset;
-            _manualHudPosition = new Vector2(
-                Mathf.Clamp(desired.X, bounds.Position.X + 4f, Mathf.Max(bounds.Position.X + 4f, bounds.End.X - HudSize.X - 4f)),
-                Mathf.Clamp(desired.Y, bounds.Position.Y + 4f, Mathf.Max(bounds.Position.Y + 4f, bounds.End.Y - HudSize.Y - 4f)));
-            QueueRedraw();
-            AcceptEvent();
-        }
     }
 
     public void ResetHudPosition()
     {
-        _manualHudPosition = null;
-        _hudDragging = false;
-        QueueRedraw();
+        _hud?.ResetPosition();
     }
 
     public override void _Process(double delta)
@@ -91,6 +54,7 @@ public partial class PinballOverlay : Control
         if (!Paused)
             Step((float)delta);
 
+        RefreshHud();
         QueueRedraw();
     }
 
@@ -99,7 +63,6 @@ public partial class PinballOverlay : Control
         if (Playfield is null)
             return;
 
-        DrawHud();
         foreach (PinballBall ball in _balls)
             DrawBall(ball);
 
@@ -117,6 +80,7 @@ public partial class PinballOverlay : Control
         _rightFlipperWasHeld = false;
         _status = "SPACE CHARGES PLUNGER";
         ServeBall();
+        RefreshHud();
         QueueRedraw();
     }
 
@@ -443,33 +407,19 @@ public partial class PinballOverlay : Control
         }
     }
 
-    private void DrawHud()
+    private void RefreshHud()
     {
-        Rect2 hud = GetHudRect();
-        DrawRect(hud, new Color("#101820", 0.62f), true);
-        DrawRect(hud, new Color("#F7F5EF", 0.55f), false, 1.2f);
-        if (HudEditable)
-        {
-            DrawRect(hud.Grow(3f), new Color("#FF2BD6", 0.44f), false, 2f);
-            DrawCircle(hud.Position + new Vector2(hud.Size.X - 12f, 12f), 4f, new Color("#FFF0A8"));
-        }
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 24), "PINBALL TEST", HorizontalAlignment.Left, hud.Size.X - 24, 15, new Color("#FFF0A8"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 48), $"SCORE  {_score}", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#F7F5EF"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 68), $"BALLS  {_balls.Count} live / {_ballsServed} served", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 86), _status, HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#5CB8FF"));
-    }
-
-    private Rect2 GetHudRect()
-    {
+        if (_hud is null)
+            return;
         Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
-        Vector2 position = _manualHudPosition ?? new Vector2(bounds.Position.X + 18f, bounds.Position.Y + 72f);
-        position = new Vector2(
-            Mathf.Clamp(position.X, bounds.Position.X + 4f, Mathf.Max(bounds.Position.X + 4f, bounds.End.X - HudSize.X - 4f)),
-            Mathf.Clamp(position.Y, bounds.Position.Y + 4f, Mathf.Max(bounds.Position.Y + 4f, bounds.End.Y - HudSize.Y - 4f)));
-        return new Rect2(position, HudSize);
+        _hud.ApplyTelemetry(new PinballHudTelemetry(
+            _score,
+            _balls.Count,
+            _ballsServed,
+            _status,
+            bounds,
+            Visible));
     }
-
-    private static Vector2 HudSize => new(238f, 92f);
 
     private static Vector2 ClosestPointOnSegment(Vector2 point, Vector2 start, Vector2 end)
     {

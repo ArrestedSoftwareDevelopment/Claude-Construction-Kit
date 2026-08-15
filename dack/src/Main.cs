@@ -11,7 +11,10 @@ public partial class Main : Control
 {
     private Theme _editorTheme = null!;
     private readonly List<ActorView> _actors = [];
-    private readonly DackUiState _uiState = new();
+    private readonly UiWorkspaceState _uiState = new();
+    private readonly DackSession _session = new();
+    private readonly WorkspaceRegistry _workspaceRegistry = WorkspaceRegistry.CreateDefault();
+    private readonly IPlatformerIntentSource _platformerIntentSource = new GodotPlatformerIntentSource();
     private readonly RandomNumberGenerator _enemyPlacementRandom = new();
     private readonly List<PlayerShot> _playerShots = [];
     private readonly List<EnemyShot> _enemyShots = [];
@@ -34,7 +37,7 @@ public partial class Main : Control
     ];
 
     private Control _workspace = null!;
-    private Control _bossOverlay = null!;
+    private BossOverlayView _bossOverlay = null!;
     private PanelContainer _playfieldFrame = null!;
     private PlayfieldSurface _playfield = null!;
     private CombatFxOverlay _combatFxOverlay = null!;
@@ -44,12 +47,11 @@ public partial class Main : Control
     private Label _bindingLabel = null!;
     private Label _focusedClipLabel = null!;
     private Label _toolLabel = null!;
+    private Label _spritePadDraftStatus = null!;
     private Label _motionLabel = null!;
-    private PanelContainer _platformerHud = null!;
-    private Label _platformerHudText = null!;
-    private bool _platformerHudDragging;
+    private PlatformerHudView _platformerHud = null!;
     private HSlider _scaleSlider = null!;
-    private PanelContainer _sidebar = null!;
+    private SpriteStudioView _sidebar = null!;
     private Button _spritePanelButton = null!;
     private PanelContainer _playsetToolbar = null!;
     private HBoxContainer _playsetToolbarRow = null!;
@@ -61,10 +63,10 @@ public partial class Main : Control
     private PanelContainer _cockpit = null!;
     private Window? _cockpitWindow;
     private TabContainer _cockpitTabs = null!;
-    private Control _platformerPanel = null!;
-    private Control _brickbatPanel = null!;
-    private Control _pinballPanel = null!;
-    private Control _overheadPanel = null!;
+    private OptionButton _familyPresetPicker = null!;
+    private readonly Dictionary<DackWorkspaceId, VBoxContainer> _workspaceContributionHosts = [];
+    private VBoxContainer _actorOutliner = null!;
+    private VBoxContainer _worldOutliner = null!;
     private Label _legacyLibraryStatus = null!;
     private Label _playfieldProfileLabel = null!;
     private VBoxContainer _playfieldRecommendationButtons = null!;
@@ -74,8 +76,6 @@ public partial class Main : Control
     private Label _characterWorkbenchStatus = null!;
     private readonly List<Button> _editorPlayButtons = [];
     private Label _cockpitStatus = null!;
-    private bool _sessionDirty;
-    private string _sessionDirtyReason = "";
     private Button _transportModeButton = null!;
     private Button _transportFreezeButton = null!;
     private Button _transportStopButton = null!;
@@ -101,9 +101,6 @@ public partial class Main : Control
     private Control _dockedInspectorHost = null!;
     private PanelContainer _floatingInspector = null!;
     private VBoxContainer _floatingInspectorHost = null!;
-    private Label _floatingInspectorTitle = null!;
-    private bool _floatingInspectorDragging;
-    private Vector2 _floatingInspectorDragOffset;
     private PopupPanel _catBehaviorPopup = null!;
     private Label _catBehaviorName = null!;
     private OptionButton _catTargetPicker = null!;
@@ -115,6 +112,11 @@ public partial class Main : Control
     private CheckBox _catNapCheck = null!;
     private bool _updatingCatBehavior;
     private Label _attributeText = null!;
+    private Button _bindEnemySpawnButton = null!;
+    private Button _clearEnemySpawnButton = null!;
+    private Label _speedAttributeLabel = null!;
+    private Label _thicknessAttributeLabel = null!;
+    private Label _rangeAttributeLabel = null!;
     private HSlider _speedSlider = null!;
     private HSlider _thicknessSlider = null!;
     private HSlider _rangeSlider = null!;
@@ -124,17 +126,18 @@ public partial class Main : Control
     private SpinBox _tgcNumberBase = null!;
     private VBoxContainer _tgcClipRows = null!;
     private readonly List<TgcClipRow> _tgcClipRowModels = [];
-    private string _animationEditorName = "TGC Player";
-    private string _animationEditorSource = "raw base assets/The Game Creator's Pack/The Game Creator's Pack/Graphic Pack/Player_DarkOutline.png";
-    private string _animationEditorSourceKind = "raw-local-evaluation";
-    private string _animationEditorSourceId = "tgc-player";
-    private string _animationEditorFolder = "game-creators-pack-graphics-prep";
-    private string _animationEditorFileName = "tgc-player.dackanim.json";
-    private SpriteFrame[] _animationEditorFrames = [];
-    private SpriteFrame[] _focusedClipFrames = [];
+    private SpriteStudioSession SpriteStudio => _session.SpriteStudio;
+    private string _animationEditorName { get => SpriteStudio.SourceName; set => SpriteStudio.SourceName = value; }
+    private string _animationEditorSource { get => SpriteStudio.SourcePath; set => SpriteStudio.SourcePath = value; }
+    private string _animationEditorSourceKind { get => SpriteStudio.SourceKind; set => SpriteStudio.SourceKind = value; }
+    private string _animationEditorSourceId { get => SpriteStudio.SourceId; set => SpriteStudio.SourceId = value; }
+    private string _animationEditorFolder { get => SpriteStudio.SourceFolder; set => SpriteStudio.SourceFolder = value; }
+    private string _animationEditorFileName { get => SpriteStudio.ManifestFileName; set => SpriteStudio.ManifestFileName = value; }
+    private SpriteFrame[] _animationEditorFrames => SpriteStudio.Frames;
+    private SpriteFrame[] _focusedClipFrames { get => SpriteStudio.FocusedFrames; set => SpriteStudio.SetFocusedFrames(value); }
     private TgcClipRow? _focusedClipRow;
-    private int _focusedClipFrameIndex = -1;
-    private int _animationEditorFrameCount;
+    private int _focusedClipFrameIndex { get => SpriteStudio.FocusedFrameIndex; set => SpriteStudio.SetFocusedFrameIndex(value); }
+    private int _animationEditorFrameCount => SpriteStudio.Frames.Length;
     private bool _syncingClipUnavailable;
     private bool _syncingCharacterName;
     private readonly string[] _tgcPresetLabels =
@@ -168,15 +171,21 @@ public partial class Main : Control
     private ActorView _selectedActor = null!;
     private ActorView _player = null!;
     private EditableSpriteModel _initialModel = null!;
-    private bool _bossMode;
+    private PresentationSafetyService PresentationSafety => _session.PresentationSafety;
+    private bool _bossMode => PresentationSafety.BossActive;
     private bool _desktopParked;
     private bool _launchScreenActive = true;
     private double _launchScreenClock;
     private double _elapsed;
-    private Vector2 _playerPosition;
-    private Vector2 _playerVelocity;
-    private bool _playerOnGround;
+    private PlatformerRuntimeSession PlatformerRuntime => _session.PlatformerRuntime;
+    private Vector2 _playerPosition { get => PlatformerRuntime.Position; set => PlatformerRuntime.Position = value; }
+    private Vector2 _playerVelocity { get => PlatformerRuntime.Velocity; set => PlatformerRuntime.Velocity = value; }
+    private bool _playerOnGround { get => PlatformerRuntime.OnGround; set => PlatformerRuntime.OnGround = value; }
     private readonly Dictionary<WorldObject, RollingBarrelState> _rollingBarrelStates = [];
+    private readonly Dictionary<string, string> _enemySpawnBindings = new(StringComparer.Ordinal);
+    private readonly EnemySpawnScheduler _enemySpawnScheduler = new();
+    private readonly Dictionary<ActorView, SpawnedEnemyRuntime> _spawnedEnemies = [];
+    private readonly record struct SpawnedEnemyRuntime(string MarkerId, string TemplateActorId);
     private sealed class RollingBarrelState(Vector2 position, Vector2 velocity)
     {
         public Vector2 Position { get; set; } = position;
@@ -186,19 +195,17 @@ public partial class Main : Control
     private bool _textTerrainEnabled = true;
     private bool _textDestructionEnabled = true;
     private bool _gunEnabled = true;
-    private bool _editorMode = true;
-    private bool _simulationFrozen = true;
-    private bool _simulationStopped;
+    private bool _editorMode { get => _session.Play.EditorMode; set => _session.Play.SetEditorMode(value); }
+    private bool _simulationFrozen { get => _session.Play.SimulationFrozen; set => _session.Play.SetSimulationFrozen(value); }
+    private bool _simulationStopped { get => _session.Play.SimulationStopped; set => _session.Play.SetSimulationStopped(value); }
     private bool _dualMonitorLayout;
-    private bool _cockpitHiddenForDrag;
-    private bool _restoreCockpitAfterDrag;
     private int _singleMonitorScreen;
     private int _editorMonitorScreen;
     private int _playfieldMonitorScreen;
     private readonly DesktopOverlayHost _desktopOverlayHost = new();
     private DesktopOverlaySurface? _desktopOverlaySurface;
     private WindowsGlobalHotkeyService? _globalHotkeys;
-    private bool _desktopOverlayActive;
+    private bool _desktopOverlayActive => PresentationSafety.OverlayActive;
     private bool _overlayWorkspaceWasVisible;
     private bool _overlayBossWasVisible;
     private bool _overlayBossModeWasActive;
@@ -206,13 +213,11 @@ public partial class Main : Control
     private bool _overlayLaunchWasActive;
     private bool _overlayCockpitWindowWasVisible;
     private bool _overlayWorkshopWasVisible;
-    private bool _overlayInteractionMode;
-    private double _overlayInteractionSecondsRemaining;
+    private bool _overlayInteractionMode => PresentationSafety.InteractionArmed;
     private ActorView? _overlayPreviousSelectedActor;
     private const double OverlayInteractionTimeoutSeconds = 20.0;
-    private bool _liveRefreshInProgress;
-    private int _liveRefreshCaptureDelayFrames;
-    private CapturedPageFrame? _liveRefreshCandidate;
+    private bool _liveRefreshInProgress => PresentationSafety.RefreshInProgress;
+    private CapturedPageFrame? _liveRefreshCandidate => PresentationSafety.RefreshCandidate;
     private ConfirmationDialog? _liveRefreshDialog;
 
     private const int FileOpenCommand = 1;
@@ -226,6 +231,10 @@ public partial class Main : Control
     private const int TransportRunCommand = 1;
     private const int TransportFreezeCommand = 2;
     private const int TransportStopCommand = 3;
+    private const int TransportPlayCommand = 4;
+    private const int TransportEditCommand = 5;
+    private const int EditUndoCommand = 1;
+    private const int EditRedoCommand = 2;
     private bool _enemyAiEnabled = true;
     private bool _enemyTracksPlayer = true;
     private bool _enemyProjectilesEnabled = true;
@@ -234,31 +243,30 @@ public partial class Main : Control
     private bool _partialDamageEnabled = true;
     private bool _soundEnabled = true;
     private bool _updatingAttributeControls;
-    private bool _goalReached;
-    private bool _resumePlayWhenCockpitCloses;
-    private double _deathTestSeconds;
-    private double _shootAnimSeconds;
+    private bool _goalReached { get => PlatformerRuntime.GoalReached; set => PlatformerRuntime.GoalReached = value; }
+    private double _deathTestSeconds { get => PlatformerRuntime.DeathPreviewSeconds; set => PlatformerRuntime.DeathPreviewSeconds = value; }
+    private double _shootAnimSeconds { get => PlatformerRuntime.ShootAnimationSeconds; set => PlatformerRuntime.ShootAnimationSeconds = value; }
     private double _punchPreviewSeconds;
     private ActorView? _motionPreviewActor;
     private double _motionPreviewSeconds;
     private ActorMotionState _motionPreviewReturnState = ActorMotionState.Idle;
-    private double _contactInvulnerabilitySeconds;
-    private double _hazardArmDelaySeconds;
-    private int _platformerScore;
-    private int _platformerLives = 3;
-    private int _playerHealth = 3;
-    private int _playerMaxHealth = 3;
+    private double _contactInvulnerabilitySeconds { get => PlatformerRuntime.ContactInvulnerabilitySeconds; set => PlatformerRuntime.ContactInvulnerabilitySeconds = value; }
+    private double _hazardArmDelaySeconds { get => PlatformerRuntime.HazardArmDelaySeconds; set => PlatformerRuntime.HazardArmDelaySeconds = value; }
+    private int _platformerScore { get => PlatformerRuntime.Score; set => PlatformerRuntime.Score = value; }
+    private int _platformerLives { get => PlatformerRuntime.Lives; set => PlatformerRuntime.Lives = value; }
+    private int _playerHealth { get => PlatformerRuntime.Health; set => PlatformerRuntime.Health = value; }
+    private int _playerMaxHealth { get => PlatformerRuntime.MaxHealth; set => PlatformerRuntime.MaxHealth = value; }
     private int _enemyShotDamage = 1;
     private int _playerShotPower = 1;
-    private int _platformerDeaths;
-    private string _platformerStatus = "READY";
+    private int _platformerDeaths { get => PlatformerRuntime.Deaths; set => PlatformerRuntime.Deaths = value; }
+    private string _platformerStatus { get => PlatformerRuntime.Status; set => PlatformerRuntime.Status = value; }
     private float _actorSizeMultiplier = 2f;
     private float _minLandingSupportRatio = 0.45f;
     private float _fallDeathHeightUnits = 18f;
     private float _enemyShotRangeUnits = 34f;
     private float _lastGroundY;
     private PlatformerMode _platformerMode = PlatformerMode.Horizontal;
-    private PlaysetMode _playsetMode = PlaysetMode.Platformer;
+    private PlaysetMode _playsetMode { get => _session.Play.Playset; set => _session.Play.SetPlayset(value); }
     private float _gravityScale = 1f;
     private float _textUnitPixels = 7f;
 
@@ -297,20 +305,14 @@ public partial class Main : Control
     {
         ProcessGlobalHotkeys();
         ProcessLiveSourceRefresh();
-        if (_overlayInteractionMode)
-        {
-            _overlayInteractionSecondsRemaining -= delta;
-            if (_overlayInteractionSecondsRemaining <= 0)
-                EndOverlayInteraction("Interaction timed out; the live desktop is click-through again.");
-        }
+        if (PresentationSafety.ShouldExpireInteraction(delta))
+            EndOverlayInteraction("Interaction timed out; the live desktop is click-through again.");
         _elapsed += delta;
         _playfield.ElapsedSeconds = (float)_elapsed;
         UpdateLaunchScreen((float)delta);
         UpdateActorMotionPreview(delta);
         if (_dualMonitorLayout && DisplayServer.GetScreenCount() < 2)
             DisableDualMonitorLayout("Second monitor disconnected; returned to the single-monitor layout.");
-        if (_cockpitHiddenForDrag && !Input.IsMouseButtonPressed(MouseButton.Left))
-            EndPlayfieldRevealForDrag();
         if (_cockpit is not null && _cockpit.Visible)
         {
             FitCockpitToViewport();
@@ -326,7 +328,10 @@ public partial class Main : Control
         }
         else if (!_simulationFrozen)
         {
-            UpdatePlayer(delta);
+            PlatformerWorldQuery? platformerWorld = _playsetMode == PlaysetMode.Platformer
+                ? CapturePlatformerWorldQuery()
+                : null;
+            UpdatePlayer(delta, platformerWorld);
             UpdateOverheadPlayer(delta);
             UpdateActorPresentation((float)delta);
             UpdatePunchPreview(delta);
@@ -334,7 +339,8 @@ public partial class Main : Control
             if (!_editorMode)
             {
                 UpdateRollingBarrels((float)delta);
-                UpdateEnemies((float)delta);
+                UpdateEnemySpawns(delta, platformerWorld);
+                UpdateEnemies((float)delta, platformerWorld);
                 UpdateEnemyShots((float)delta);
             }
 
@@ -379,6 +385,21 @@ public partial class Main : Control
             EndOverlayInteraction("Interaction released with Esc; the live desktop is click-through again.");
             GetViewport().SetInputAsHandled();
         }
+        else if (@event is InputEventKey historyKey
+                 && historyKey.Pressed
+                 && !historyKey.Echo
+                 && historyKey.CtrlPressed
+                 && !historyKey.AltPressed
+                 && !historyKey.MetaPressed
+                 && !IsTextEntryFocused()
+                 && historyKey.Keycode is Key.Z or Key.Y)
+        {
+            if (historyKey.Keycode == Key.Z && !historyKey.ShiftPressed)
+                UndoWorkspaceCommand();
+            else
+                RedoWorkspaceCommand();
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event is InputEventKey resetKey
                  && resetKey.Pressed
                  && !resetKey.Echo
@@ -393,6 +414,25 @@ public partial class Main : Control
                  && !IsTextEntryFocused())
         {
             ResetGameplayFromHotkey();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (@event is InputEventKey authorityKey
+                 && authorityKey.Pressed
+                 && !authorityKey.Echo
+                 && !authorityKey.CtrlPressed
+                 && !authorityKey.AltPressed
+                 && !authorityKey.ShiftPressed
+                 && !authorityKey.MetaPressed
+                 && authorityKey.Keycode is Key.P or Key.E
+                 && !_desktopOverlayActive
+                 && !_bossMode
+                 && !_desktopParked
+                 && !IsTextEntryFocused())
+        {
+            if (authorityKey.Keycode == Key.P)
+                EnterPlayMode();
+            else
+                EnterEditMode();
             GetViewport().SetInputAsHandled();
         }
         else if (@event is InputEventKey toolbarKey
@@ -427,14 +467,7 @@ public partial class Main : Control
                  && escKey.Keycode == Key.Escape)
         {
             DismissLaunchScreen();
-            if (_snapshotWorkshop is not null && _snapshotWorkshop.Visible)
-                CloseSnapshotWorkshop();
-            else if (_floatingInspector is not null && _floatingInspector.Visible)
-                CloseFloatingInspector();
-            else if (_sidebar is not null && _sidebar.Visible)
-                CloseSpritePanel();
-            else
-                ToggleCockpit();
+            ToggleCockpit();
             GetViewport().SetInputAsHandled();
         }
     }
@@ -502,6 +535,7 @@ public partial class Main : Control
         _playfieldFrame.AddChild(playfieldMargin);
         _playfield = new PlayfieldSurface
         {
+            Name = "MainPlayfield",
             ClipContents = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill
@@ -512,10 +546,23 @@ public partial class Main : Control
             if (_inspectorText is not null)
                 _inspectorText.Text = text;
         };
-        _playfield.WorldObjectSelectionObjectChanged += UpdateAttributeControls;
-        _playfield.WorldObjectChanged += MarkSessionDirty;
-        _playfield.ManipulationStarted += BeginPlayfieldRevealForDrag;
-        _playfield.ManipulationEnded += EndPlayfieldRevealForDrag;
+        _playfield.WorldObjectSelectionObjectChanged += selected =>
+        {
+            if (_actorInspectorSection is not null)
+                _actorInspectorSection.Visible = false;
+            UpdateAttributeControls(selected);
+            if (selected is not null)
+            {
+                _session.Selection.Select(new SelectionRef(SelectionKind.WorldObject, selected.InstanceId, selected.Kind.ToString()));
+                RefreshWorldOutliner();
+            }
+        };
+        _playfield.WorldObjectChanged += reason =>
+        {
+            PruneEnemySpawnBindings();
+            MarkSessionDirty(reason);
+            RefreshWorldOutliner();
+        };
         _playfield.WorldObjectInspectionRequested += selected =>
         {
             if (selected is not null)
@@ -531,53 +578,14 @@ public partial class Main : Control
         BuildPlatformerHud();
         BuildLaunchScreen();
 
-        _sidebar = new PanelContainer();
-        _sidebar.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        _sidebar.SizeFlagsVertical = SizeFlags.ExpandFill;
-        _sidebar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#F2EFE8", "#C8D0D6", 0, 1));
+        PackedScene studioScene = GD.Load<PackedScene>("res://SpriteStudioView.tscn");
+        _sidebar = studioScene.Instantiate<SpriteStudioView>();
+        _sidebar.ApplyStudioTheme(_editorTheme);
+        _sidebar.BindSession(SpriteStudio);
+        _sidebar.CloseRequested += CloseSpritePanel;
         body.AddChild(_sidebar);
 
-        MarginContainer sidebarMargin = Margins(18, 14, 18, 14);
-        _sidebar.AddChild(sidebarMargin);
-
-        VBoxContainer sidebarRoot = new()
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
-        sidebarRoot.AddThemeConstantOverride("separation", 10);
-        sidebarMargin.AddChild(sidebarRoot);
-
-        HBoxContainer spriteEditorTop = new();
-        spriteEditorTop.AddThemeConstantOverride("separation", 8);
-        sidebarRoot.AddChild(spriteEditorTop);
-
-        Label spriteEditorTitle = Heading("SPRITE / ANIMATION EDITOR");
-        spriteEditorTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        spriteEditorTop.AddChild(spriteEditorTitle);
-
-        Button closeSpriteEditor = Button("Ã—");
-        closeSpriteEditor.ThemeTypeVariation = "DackDangerButton";
-        closeSpriteEditor.TooltipText = "Close Sprite / Animation Editor";
-        closeSpriteEditor.CustomMinimumSize = new Vector2(42, 34);
-        closeSpriteEditor.Pressed += CloseSpritePanel;
-        spriteEditorTop.AddChild(closeSpriteEditor);
-
-        ScrollContainer spriteEditorScroll = new()
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Auto
-        };
-        sidebarRoot.AddChild(spriteEditorScroll);
-
-        VBoxContainer side = new()
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill
-        };
-        side.AddThemeConstantOverride("separation", 8);
-        spriteEditorScroll.AddChild(side);
+        VBoxContainer side = _sidebar.ContentHost;
 
         HBoxContainer spriteEditorTopBlock = new()
         {
@@ -668,6 +676,33 @@ public partial class Main : Control
         _toolLabel.AddThemeColorOverride("font_color", new Color("#52606D"));
         _toolLabel.AddThemeFontSizeOverride("font_size", 12);
         editSpriteColumn.AddChild(_toolLabel);
+
+        HBoxContainer pixelDraftActions = new();
+        pixelDraftActions.AddThemeConstantOverride("separation", 6);
+        editSpriteColumn.AddChild(pixelDraftActions);
+
+        Button applySpritePixels = Button("Apply Pixels");
+        applySpritePixels.Name = "ApplySpritePixels";
+        applySpritePixels.TooltipText = "Commit the live-linked pixel draft as one undoable workspace change.";
+        applySpritePixels.Pressed += ApplySpritePadDraft;
+        pixelDraftActions.AddChild(applySpritePixels);
+
+        Button cancelSpritePixels = Button("Cancel Pixels");
+        cancelSpritePixels.Name = "CancelSpritePixels";
+        cancelSpritePixels.TooltipText = "Restore the sprite exactly as it was before this pixel draft.";
+        cancelSpritePixels.Pressed += CancelSpritePadDraft;
+        pixelDraftActions.AddChild(cancelSpritePixels);
+
+        _spritePadDraftStatus = new Label
+        {
+            Name = "SpritePadDraftStatus",
+            Text = "PIXEL DRAFT CLEAN",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _spritePadDraftStatus.AddThemeColorOverride("font_color", new Color("#52606D"));
+        _spritePadDraftStatus.AddThemeFontSizeOverride("font_size", 12);
+        editSpriteColumn.AddChild(_spritePadDraftStatus);
+        SpriteStudio.PixelPad.Changed += RefreshSpritePadDraftStatus;
 
         VBoxContainer spriteEditorActorInfo = new()
         {
@@ -883,7 +918,11 @@ public partial class Main : Control
         numberLabel.AddThemeFontSizeOverride("font_size", 12);
         numbering.AddChild(numberLabel);
         _tgcNumberBase = ClipEndpointSpin(0, 999);
-        _tgcNumberBase.ValueChanged += _ => UpdateTgcStripPreview();
+        _tgcNumberBase.ValueChanged += _ =>
+        {
+            MarkSpriteStudioDraftDirty("Frame numbering changed");
+            UpdateTgcStripPreview();
+        };
         numbering.AddChild(_tgcNumberBase);
         side.AddChild(numbering);
 
@@ -899,6 +938,7 @@ public partial class Main : Control
             int maxFrame = Mathf.Max(0, _animationEditorFrameCount - 1);
             int frame = Mathf.Clamp(_tgcClipRowModels.Count * 2, 0, maxFrame);
             AddTgcClipRow(label, frame, frame, maxFrame);
+            MarkSpriteStudioDraftDirty($"{label} label added");
             UpdateTgcStripPreview();
             _inspectorText.Text = $"{label} animation label added from the preset vocabulary. Edit its frame numbers to match the strip.";
         };
@@ -909,6 +949,7 @@ public partial class Main : Control
             int maxFrame = Mathf.Max(0, _animationEditorFrameCount - 1);
             int frame = Mathf.Clamp(_tgcClipRowModels.Count * 2, 0, maxFrame);
             AddTgcClipRow($"Action {_tgcClipRowModels.Count + 1}", frame, frame, maxFrame);
+            MarkSpriteStudioDraftDirty("Animation label added");
             UpdateTgcStripPreview();
             _inspectorText.Text = "New animation label added. Rename it, then edit its start/end frame numbers.";
         };
@@ -940,7 +981,7 @@ public partial class Main : Control
         actions.AddChild(fork);
 
         Button reset = Button("Reset Figure");
-        reset.Pressed += () => _selectedActor.Model.ResetToProcedural();
+        reset.Pressed += ResetSelectedFigure;
         actions.AddChild(reset);
 
         Label transparentNote = new()
@@ -1498,172 +1539,344 @@ public partial class Main : Control
 
     private void BuildCockpit()
     {
-        _cockpit = new PanelContainer
+        PackedScene shellScene = GD.Load<PackedScene>("res://EditorShell.tscn");
+        EditorShellView shell = shellScene.Instantiate<EditorShellView>();
+        shell.ApplyShellTheme(_editorTheme);
+        shell.CloseRequested += ToggleCockpit;
+        _cockpit = shell;
+        _cockpitStatus = shell.StatusLabel;
+        _cockpitTabs = shell.WorkspaceTabs;
+        _dockedInspectorHost = shell.InspectorHost;
+        _playfield.AddChild(shell);
+        shell.GlobalBarsHost.AddChild(BuildMenuBar());
+        shell.GlobalBarsHost.AddChild(BuildTransportBar());
+        shell.ContextHost.AddChild(BuildWorkspaceContextBar());
+
+        AddCockpitTab(_cockpitTabs, "Overview", BuildStableWorkspace(DackWorkspaceId.Overview, BuildOverviewWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "Player", BuildStableWorkspace(DackWorkspaceId.Player, BuildPlayerPanel()));
+        AddCockpitTab(_cockpitTabs, "Actors", BuildStableWorkspace(DackWorkspaceId.Actors, BuildActorsWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "World", BuildStableWorkspace(DackWorkspaceId.World, BuildWorldWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "Logic", BuildStableWorkspace(DackWorkspaceId.Logic, BuildLogicWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "Effects", BuildStableWorkspace(DackWorkspaceId.Effects, BuildEffectsWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "Assets", BuildStableWorkspace(DackWorkspaceId.Assets, BuildAssetsWorkspaceCore()));
+        AddCockpitTab(_cockpitTabs, "Understand", BuildStableWorkspace(DackWorkspaceId.Understand, BuildUnderstandingPanel()));
+        _cockpitTabs.TabChanged += index =>
         {
-            Position = new Vector2(24, 24),
-            Size = new Vector2(1160, 520),
-            MouseFilter = MouseFilterEnum.Stop,
-            Theme = _editorTheme
+            if (index >= 0 && index < _workspaceRegistry.Workspaces.Count)
+                _uiState.GoToWorkspace(_workspaceRegistry.Workspaces[(int)index].Id, rememberCurrent: false);
         };
-        _cockpit.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Chrome.ToHtml(), "#506271", 10, 1, 8));
-        _playfield.AddChild(_cockpit);
 
-        MarginContainer margin = Margins(16, 14, 16, 14);
-        _cockpit.AddChild(margin);
-        VBoxContainer root = new();
-        root.AddThemeConstantOverride("separation", 12);
-        margin.AddChild(root);
-
-        HBoxContainer top = new();
-        root.AddChild(top);
-
-        Label title = new()
-        {
-            Text = "DACK COCKPIT  //  PLAY  BUILD  UNDERSTAND",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            ThemeTypeVariation = "DackChromeHeading"
-        };
-        top.AddChild(title);
-
-        _cockpitStatus = new Label
-        {
-            Text = "R resets play  â€¢  Esc hides cockpit  â€¢  Ctrl+Alt+B Boss Key",
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _cockpitStatus.AddThemeColorOverride("font_color", new Color("#AAB7C4"));
-        _cockpitStatus.AddThemeFontSizeOverride("font_size", 12);
-        top.AddChild(_cockpitStatus);
-
-        Button close = Button("Ã—");
-        close.ThemeTypeVariation = "DackDangerButton";
-        close.TooltipText = "Close Cockpit (Esc)";
-        close.CustomMinimumSize = new Vector2(36, 34);
-        close.Pressed += ToggleCockpit;
-        top.AddChild(close);
-
-        root.AddChild(BuildMenuBar());
-        root.AddChild(BuildTransportBar());
-
-        HBoxContainer cockpitBody = new()
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
-        cockpitBody.AddThemeConstantOverride("separation", 12);
-        root.AddChild(cockpitBody);
-
-        _cockpitTabs = new TabContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
-        cockpitBody.AddChild(_cockpitTabs);
-
-        _platformerPanel = BuildShelfPanel();
-        _brickbatPanel = BuildBrickbatPanel();
-        _pinballPanel = BuildPinballPanel();
-        _overheadPanel = BuildOverheadPanel();
-
-        AddCockpitTab(_cockpitTabs, "Player", BuildPlayerPanel());
-        AddCockpitTab(_cockpitTabs, "Side View", _platformerPanel);
-        AddCockpitTab(_cockpitTabs, "Paddle", _brickbatPanel);
-        AddCockpitTab(_cockpitTabs, "Ball / Table", _pinballPanel);
-        AddCockpitTab(_cockpitTabs, "Overhead", _overheadPanel);
-        AddCockpitTab(_cockpitTabs, "Assets", BuildLegacyLibraryPanel());
-        AddCockpitTab(_cockpitTabs, "Enemies", BuildEnemiesPanel());
-        AddCockpitTab(_cockpitTabs, "Projectiles", BuildProjectilesPanel());
-        AddCockpitTab(_cockpitTabs, "Sounds", BuildSoundsPanel());
-        AddCockpitTab(_cockpitTabs, "Objects", BuildObjectsPanel());
-        AddCockpitTab(_cockpitTabs, "Builder", BuildCharacterWorkbenchPanel());
-        AddCockpitTab(_cockpitTabs, "Understand", BuildUnderstandingPanel());
-
-        ScrollContainer inspectorScroll = new()
-        {
-            CustomMinimumSize = new Vector2(300, 0),
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Auto
-        };
-        _dockedInspectorHost = inspectorScroll;
         _inspectorPanel = BuildInspectorPanel();
         _dockedInspectorHost.AddChild(_inspectorPanel);
-        cockpitBody.AddChild(inspectorScroll);
 
         FitCockpitToViewport();
         UpdateCockpitToolkitPanels();
     }
 
-    private void BuildFloatingInspector()
+    private Control BuildWorkspaceContextBar()
     {
-        _floatingInspector = new PanelContainer
-        {
-            Visible = false,
-            Position = new Vector2(24, 24),
-            Size = new Vector2(390, 680),
-            CustomMinimumSize = new Vector2(330, 360),
-            MouseFilter = MouseFilterEnum.Stop,
-            ZIndex = 120
-        };
-        _floatingInspector.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Paper.ToHtml(), "#AEB8C0", 10, 1, 7));
-        AddChild(_floatingInspector);
+        PanelContainer panel = new();
+        panel.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#E9EEF1", "#AAB7C2", 7, 1));
+        MarginContainer margin = Margins(10, 6, 10, 6);
+        panel.AddChild(margin);
+        HBoxContainer row = new();
+        row.AddThemeConstantOverride("separation", 10);
+        margin.AddChild(row);
 
-        VBoxContainer root = new();
-        root.AddThemeConstantOverride("separation", 0);
-        _floatingInspector.AddChild(root);
-
-        PanelContainer titleBar = new()
+        Label familyLabel = new()
         {
-            CustomMinimumSize = new Vector2(0, 46),
-            MouseFilter = MouseFilterEnum.Stop,
-            MouseDefaultCursorShape = CursorShape.Move
-        };
-        titleBar.AddThemeStyleboxOverride("panel", DackUiTheme.Surface(DackUiTheme.Chrome.ToHtml(), "#506271", 8, 1));
-        titleBar.GuiInput += OnFloatingInspectorTitleInput;
-        root.AddChild(titleBar);
-
-        MarginContainer titleMargin = Margins(12, 6, 6, 6);
-        titleBar.AddChild(titleMargin);
-        HBoxContainer titleRow = new();
-        titleMargin.AddChild(titleRow);
-        _floatingInspectorTitle = new Label
-        {
-            Text = "CARD INSTANCE INSPECTOR",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Text = "FAMILY / PRESET",
             VerticalAlignment = VerticalAlignment.Center,
-            ThemeTypeVariation = "DackChromeHeading"
+            ThemeTypeVariation = "DackHeading"
         };
-        _floatingInspectorTitle.AddThemeFontSizeOverride("font_size", 14);
-        titleRow.AddChild(_floatingInspectorTitle);
+        row.AddChild(familyLabel);
 
-        Button close = Button("×");
-        close.ThemeTypeVariation = "DackDangerButton";
-        close.TooltipText = "Close Inspector (Esc)";
-        close.CustomMinimumSize = new Vector2(38, 32);
-        close.Pressed += CloseFloatingInspector;
-        titleRow.AddChild(close);
+        _familyPresetPicker = new OptionButton
+        {
+            Name = "FamilyPresetPicker",
+            CustomMinimumSize = new Vector2(220, 36),
+            TooltipText = "Filter the eight stable workspaces without changing the active workspace or level."
+        };
+        _familyPresetPicker.AddItem("Platformer / Side View", (int)PlaysetMode.Platformer);
+        _familyPresetPicker.AddItem("Brickbat / Paddle-Clearing", (int)PlaysetMode.Brickbat);
+        _familyPresetPicker.AddItem("Pinball / Ball-Table", (int)PlaysetMode.Pinball);
+        _familyPresetPicker.AddItem("Overhead / Combat-Driving-RPG", (int)PlaysetMode.Overhead);
+        _familyPresetPicker.Select((int)_playsetMode);
+        _familyPresetPicker.ItemSelected += index => SetPlaysetMode((PlaysetMode)_familyPresetPicker.GetItemId((int)index));
+        row.AddChild(_familyPresetPicker);
 
-        _floatingInspectorHost = new VBoxContainer
+        Label rule = CockpitNote("The workspace stays put. The selected family contributes relevant Cards, rules, effects, and diagnostics inside it.");
+        rule.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        row.AddChild(rule);
+        return panel;
+    }
+
+    private Control BuildStableWorkspace(DackWorkspaceId workspace, Control core)
+    {
+        WorkspaceDescriptor descriptor = _workspaceRegistry.Workspaces.First(item => item.Id == workspace);
+        VBoxContainer page = new()
+        {
+            Name = descriptor.Title,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        page.AddThemeConstantOverride("separation", 8);
+
+        PanelContainer identity = new();
+        identity.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#F5F7F8", "#C6CFD5", 6, 1));
+        MarginContainer identityMargin = Margins(10, 7, 10, 7);
+        identity.AddChild(identityMargin);
+        HBoxContainer identityRow = new();
+        identityMargin.AddChild(identityRow);
+        Label title = CockpitHeading(descriptor.Title.ToUpperInvariant());
+        title.CustomMinimumSize = new Vector2(125, 0);
+        identityRow.AddChild(title);
+        Label purpose = CockpitNote(descriptor.Purpose);
+        purpose.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        identityRow.AddChild(purpose);
+        page.AddChild(identity);
+
+        VBoxContainer contributions = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        contributions.AddThemeConstantOverride("separation", 6);
+        _workspaceContributionHosts[workspace] = contributions;
+        page.AddChild(contributions);
+
+        core.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        core.SizeFlagsVertical = SizeFlags.ExpandFill;
+        page.AddChild(core);
+        return page;
+    }
+
+    private Control BuildOverviewWorkspaceCore()
+    {
+        PanelContainer panel = CockpitPanel(300);
+        VBoxContainer body = PanelVBox(panel);
+        body.AddChild(CockpitHeading("SESSION OVERVIEW"));
+        body.AddChild(CockpitNote("One source, one Snapshot/Analysis, one working clone, one level, one selection, and one command history remain active while you change workspaces or families."));
+        HBoxContainer actions = ButtonRow(
+            Button("Open Snapshot Workshop"),
+            Button("Refresh Live Source"));
+        ((Button)actions.GetChild(0)).Pressed += OpenSnapshotWorkshop;
+        ((Button)actions.GetChild(1)).Pressed += RequestLiveSourceRefresh;
+        body.AddChild(actions);
+        Button officeFixture = Button("Load Office Platformer Test");
+        officeFixture.TooltipText = "Load the tiered Office Game document without changing the stable workspace layout.";
+        officeFixture.Pressed += LoadOfficePlatformerFixture;
+        body.AddChild(officeFixture);
+        body.AddChild(CockpitNote("Use the family selector above to change the current ruleset contribution. It never resets document deformation or placed objects."));
+        return panel;
+    }
+
+    private Control BuildActorsWorkspaceCore()
+    {
+        HBoxContainer row = new()
         {
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill
         };
-        root.AddChild(_floatingInspectorHost);
+        row.AddThemeConstantOverride("separation", 8);
+
+        PanelContainer outlinerPanel = CockpitPanel(230);
+        outlinerPanel.CustomMinimumSize = new Vector2(230, 0);
+        VBoxContainer outlinerRoot = PanelVBox(outlinerPanel);
+        outlinerRoot.AddChild(CockpitHeading("LEVEL ACTORS"));
+        outlinerRoot.AddChild(CockpitNote("Select obscured or overlapping actors here. The shared Inspector follows the same stable selection."));
+        ScrollContainer scroll = new()
+        {
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        _actorOutliner = new VBoxContainer { Name = "ActorOutliner", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _actorOutliner.AddThemeConstantOverride("separation", 4);
+        scroll.AddChild(_actorOutliner);
+        outlinerRoot.AddChild(scroll);
+        row.AddChild(outlinerPanel);
+
+        Control shelf = BuildEnemiesPanel();
+        shelf.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        row.AddChild(shelf);
+        return row;
     }
 
-    private void OnFloatingInspectorTitleInput(InputEvent inputEvent)
+    private Control BuildWorldWorkspaceCore()
     {
-        if (inputEvent is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
+        HBoxContainer root = new()
         {
-            _floatingInspectorDragging = mouseButton.Pressed;
-            if (mouseButton.Pressed)
-                _floatingInspectorDragOffset = GetViewport().GetMousePosition() - _floatingInspector.Position;
-            _floatingInspector.AcceptEvent();
-        }
-        else if (inputEvent is InputEventMouseMotion && _floatingInspectorDragging)
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        root.AddThemeConstantOverride("separation", 7);
+
+        PanelContainer outlinerPanel = CockpitPanel(240);
+        outlinerPanel.CustomMinimumSize = new Vector2(240, 0);
+        VBoxContainer outlinerRoot = PanelVBox(outlinerPanel);
+        outlinerRoot.AddChild(CockpitHeading("LEVEL CONTENTS"));
+        outlinerRoot.AddChild(CockpitNote("Select overlapping or invisible construction objects by stable instance ID."));
+        ScrollContainer scroll = new()
         {
-            _floatingInspector.Position = ClampFloatingInspectorPosition(GetViewport().GetMousePosition() - _floatingInspectorDragOffset);
-            _floatingInspector.AcceptEvent();
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        _worldOutliner = new VBoxContainer { Name = "WorldOutliner", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _worldOutliner.AddThemeConstantOverride("separation", 4);
+        scroll.AddChild(_worldOutliner);
+        outlinerRoot.AddChild(scroll);
+        root.AddChild(outlinerPanel);
+
+        Control objects = BuildObjectsPanel();
+        objects.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        objects.SizeFlagsVertical = SizeFlags.ExpandFill;
+        root.AddChild(objects);
+        return root;
+    }
+
+    private Control BuildLogicWorkspaceCore()
+    {
+        PanelContainer panel = CockpitPanel(300);
+        VBoxContainer body = PanelVBox(panel);
+        body.AddChild(CockpitHeading("LOGIC / RULE CARDS"));
+        body.AddChild(CreateCardShelf("Shared Markers and Triggers", MarkerCardDefinitions(), definition => ActivateWorldObjectCard(definition.EffectiveId, null)));
+        body.AddChild(CockpitNote("Start, goal, checkpoint, hidden switch, enemy spawn, defend/escort areas, and later condition/action sheets live here—not in family-specific shells."));
+        return panel;
+    }
+
+    private Control BuildEffectsWorkspaceCore()
+    {
+        TabContainer tabs = new()
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        AddCockpitTab(tabs, "Projectiles & Visuals", BuildProjectilesPanel());
+        AddCockpitTab(tabs, "Sound Cards", BuildSoundsPanel());
+        return tabs;
+    }
+
+    private Control BuildAssetsWorkspaceCore()
+    {
+        TabContainer tabs = new()
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill
+        };
+        AddCockpitTab(tabs, "Asset Library", BuildLegacyLibraryPanel());
+        AddCockpitTab(tabs, "Sprite Studio", BuildCharacterWorkbenchPanel());
+        return tabs;
+    }
+
+    private void RefreshActorOutliner()
+    {
+        if (_actorOutliner is null)
+            return;
+        foreach (Node child in _actorOutliner.GetChildren())
+        {
+            _actorOutliner.RemoveChild(child);
+            child.QueueFree();
         }
+
+        foreach (ActorView actor in _actors.Where(candidate => candidate.Visible || candidate.IsPlayable))
+        {
+            Button select = Button($"{(actor.IsPlayable ? "PLAYER" : "ACTOR")}  •  {actor.ActorName}");
+            select.Alignment = HorizontalAlignment.Left;
+            select.TooltipText = actor.EntityId;
+            select.Disabled = ReferenceEquals(actor, _selectedActor);
+            select.Pressed += () => SelectActor(actor);
+            _actorOutliner.AddChild(select);
+        }
+    }
+
+    private void RefreshWorkspaceContributions()
+    {
+        string familyId = _playsetMode switch
+        {
+            PlaysetMode.Brickbat => "brickbat",
+            PlaysetMode.Pinball => "pinball",
+            PlaysetMode.Overhead => "overhead",
+            _ => "platformer"
+        };
+
+        foreach ((DackWorkspaceId workspace, VBoxContainer host) in _workspaceContributionHosts)
+        {
+            foreach (Node child in host.GetChildren())
+            {
+                host.RemoveChild(child);
+                child.QueueFree();
+            }
+            IReadOnlyList<WorkspaceContributionDescriptor> descriptors = _workspaceRegistry.ContributionsFor(workspace, familyId);
+            if (descriptors.Count == 0)
+                continue;
+
+            PanelContainer panel = new();
+            panel.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#EAF4F2", "#8DB9B1", 6, 1));
+            MarginContainer margin = Margins(10, 7, 10, 7);
+            panel.AddChild(margin);
+            VBoxContainer body = new();
+            body.AddThemeConstantOverride("separation", 5);
+            margin.AddChild(body);
+            body.AddChild(CockpitHeading($"{PlaysetModeLabel(_playsetMode).ToUpperInvariant()} CONTRIBUTION"));
+            body.AddChild(CockpitNote(string.Join("  •  ", descriptors.Select(item => item.SectionTitle))));
+
+            if (workspace == DackWorkspaceId.World)
+            {
+                IEnumerable<CardDefinition> cards = _playsetMode switch
+                {
+                    PlaysetMode.Platformer => SideViewConstructionCardDefinitions(),
+                    PlaysetMode.Pinball => PinballConstructionCardDefinitions().Where(item => item.Category == "Table Parts"),
+                    _ => ObjectCardDefinitions()
+                };
+                body.AddChild(CreateCardShelf("Family World Cards", cards, definition => ActivateWorldObjectCard(definition.EffectiveId, null)));
+            }
+            else if (workspace == DackWorkspaceId.Logic && _playsetMode == PlaysetMode.Pinball)
+            {
+                body.AddChild(CreateCardShelf("Pinball Logic Cards", PinballConstructionCardDefinitions().Where(item => item.Category == "Logic"), definition => ActivateWorldObjectCard(definition.EffectiveId, null)));
+            }
+            host.AddChild(panel);
+        }
+        RefreshActorOutliner();
+        RefreshWorldOutliner();
+    }
+
+    private void RefreshWorldOutliner()
+    {
+        if (_worldOutliner is null || _playfield is null)
+            return;
+        foreach (Node child in _worldOutliner.GetChildren())
+        {
+            _worldOutliner.RemoveChild(child);
+            child.QueueFree();
+        }
+
+        WorldObject[] objects = _playfield.GetPlacedWorldObjects();
+        if (objects.Length == 0)
+        {
+            _worldOutliner.AddChild(CockpitNote("No placed objects yet."));
+            return;
+        }
+
+        Dictionary<WorldObjectKind, int> ordinal = [];
+        foreach (WorldObject worldObject in objects)
+        {
+            ordinal.TryGetValue(worldObject.Kind, out int count);
+            ordinal[worldObject.Kind] = ++count;
+            string visibility = worldObject.IsEditorOnly ? "◇" : "◆";
+            Button select = Button($"{visibility}  {worldObject.Kind} {count}");
+            select.Alignment = HorizontalAlignment.Left;
+            select.TooltipText = worldObject.InstanceId;
+            select.Disabled = _session.Selection.Current is { Kind: SelectionKind.WorldObject } current && current.Id == worldObject.InstanceId;
+            select.Pressed += () => _playfield.SelectWorldObject(worldObject.InstanceId);
+            _worldOutliner.AddChild(select);
+        }
+    }
+
+    private void BuildFloatingInspector()
+    {
+        PackedScene inspectorScene = GD.Load<PackedScene>("res://InspectorModal.tscn");
+        InspectorModalView inspector = inspectorScene.Instantiate<InspectorModalView>();
+        inspector.ApplyInspectorTheme(_editorTheme);
+        inspector.CloseRequested += CloseFloatingInspector;
+        _floatingInspector = inspector;
+        _floatingInspectorHost = inspector.ContentHost;
+        AddChild(inspector);
     }
 
     private bool IsTextEntryFocused()
@@ -1678,16 +1891,10 @@ public partial class Main : Control
             return;
 
         ReparentInspector(_floatingInspectorHost);
-        _floatingInspectorTitle.Text = title.ToUpperInvariant();
         _actorInspectorSection.Visible = actorContext;
         Vector2 viewportSize = GetViewportRect().Size;
-        _floatingInspector.Size = new Vector2(
-            Mathf.Min(390f, Mathf.Max(330f, viewportSize.X - 24f)),
-            Mathf.Min(720f, Mathf.Max(360f, viewportSize.Y - 24f))
-        );
-        _floatingInspector.Position = ClampFloatingInspectorPosition(requestedPosition + new Vector2(14f, 10f));
-        _floatingInspector.Visible = true;
-        _floatingInspector.MoveToFront();
+        if (_floatingInspector is InspectorModalView inspector)
+            inspector.OpenAt(title, requestedPosition, viewportSize);
         RefreshActorInspector();
         UpdateAttributeControls(_playfield.GetSelectedWorldObject());
         UpdateCursorMode();
@@ -1698,7 +1905,6 @@ public partial class Main : Control
         if (_floatingInspector is null)
             return;
 
-        _floatingInspectorDragging = false;
         _actorInspectorSection.Visible = true;
         ReparentInspector(_dockedInspectorHost);
         _floatingInspector.Visible = false;
@@ -1711,16 +1917,6 @@ public partial class Main : Control
             return;
 
         _inspectorPanel.Reparent(destination, false);
-    }
-
-    private Vector2 ClampFloatingInspectorPosition(Vector2 desired)
-    {
-        Vector2 viewportSize = GetViewportRect().Size;
-        const float edge = 8f;
-        return new Vector2(
-            Mathf.Clamp(desired.X, edge, Mathf.Max(edge, viewportSize.X - _floatingInspector.Size.X - edge)),
-            Mathf.Clamp(desired.Y, edge, Mathf.Max(edge, viewportSize.Y - _floatingInspector.Size.Y - edge))
-        );
     }
 
     private Control BuildMenuBar()
@@ -1745,9 +1941,25 @@ public partial class Main : Control
         filePopup.IdPressed += id => HandleFileMenuCommand((int)id);
         menuBar.AddChild(fileMenu);
 
+        MenuButton editMenu = new() { Text = "Edit" };
+        PopupMenu editPopup = editMenu.GetPopup();
+        editPopup.AddItem("Undo (Ctrl+Z)", EditUndoCommand);
+        editPopup.AddItem("Redo (Ctrl+Y)", EditRedoCommand);
+        editPopup.IdPressed += id =>
+        {
+            if ((int)id == EditUndoCommand)
+                UndoWorkspaceCommand();
+            else if ((int)id == EditRedoCommand)
+                RedoWorkspaceCommand();
+        };
+        menuBar.AddChild(editMenu);
+
         MenuButton transportMenu = new() { Text = "Transport" };
         PopupMenu transportPopup = transportMenu.GetPopup();
-        transportPopup.AddItem("Run / Build (F6)", TransportRunCommand);
+        transportPopup.AddItem("Play (P)", TransportPlayCommand);
+        transportPopup.AddItem("Edit (E)", TransportEditCommand);
+        transportPopup.AddSeparator();
+        transportPopup.AddItem("Toggle Play / Edit (F6)", TransportRunCommand);
         transportPopup.AddItem("Freeze / Resume (F7)", TransportFreezeCommand);
         transportPopup.AddItem("Stop", TransportStopCommand);
         transportPopup.IdPressed += id => HandleTransportMenuCommand((int)id);
@@ -1755,7 +1967,7 @@ public partial class Main : Control
 
         MenuButton viewMenu = new() { Text = "View" };
         PopupMenu viewPopup = viewMenu.GetPopup();
-        viewPopup.AddItem("Toggle Cockpit (Esc)", 1);
+        viewPopup.AddItem("Toggle Editor (Esc)", 1);
         viewPopup.AddItem("Toggle Sprite Pad", 2);
         viewPopup.AddItem("Toggle Playset Toolbar (F1)", 3);
         viewPopup.AddItem("Boss Key (Ctrl+Alt+B)", 4);
@@ -1784,6 +1996,32 @@ public partial class Main : Control
         menuBar.AddChild(viewMenu);
 
         return menuBar;
+    }
+
+    private void UndoWorkspaceCommand()
+    {
+        string description = _session.History.UndoDescription;
+        if (!_session.History.TryUndo())
+        {
+            _inspectorText.Text = "Nothing to undo.";
+            return;
+        }
+        _session.Workspace.MarkDirty($"Undo: {description}");
+        _inspectorText.Text = $"Undid: {description}";
+        RefreshCockpitStatus();
+    }
+
+    private void RedoWorkspaceCommand()
+    {
+        string description = _session.History.RedoDescription;
+        if (!_session.History.TryRedo())
+        {
+            _inspectorText.Text = "Nothing to redo.";
+            return;
+        }
+        _session.Workspace.MarkDirty($"Redo: {description}");
+        _inspectorText.Text = $"Redid: {description}";
+        RefreshCockpitStatus();
     }
 
     private void HandleFileMenuCommand(int command)
@@ -1830,12 +2068,18 @@ public partial class Main : Control
             case TransportStopCommand:
                 StopSimulation();
                 break;
+            case TransportPlayCommand:
+                EnterPlayMode();
+                break;
+            case TransportEditCommand:
+                EnterEditMode();
+                break;
         }
     }
 
     private void ConfirmSessionAction(string title, string message, Action action)
     {
-        if (!_sessionDirty)
+        if (!_session.Workspace.IsDirty)
         {
             action();
             return;
@@ -1844,7 +2088,7 @@ public partial class Main : Control
         ConfirmationDialog dialog = new()
         {
             Title = title,
-            DialogText = $"{message}\n\nUnsaved change: {_sessionDirtyReason}",
+            DialogText = $"{message}\n\nUnsaved change: {_session.Workspace.DirtyReason}",
             OkButtonText = "Continue",
             CancelButtonText = "Cancel"
         };
@@ -1860,15 +2104,13 @@ public partial class Main : Control
 
     private void MarkSessionDirty(string reason)
     {
-        _sessionDirty = true;
-        _sessionDirtyReason = reason;
+        _session.Workspace.MarkDirty(reason);
         RefreshCockpitStatus();
     }
 
     private void MarkSessionClean()
     {
-        _sessionDirty = false;
-        _sessionDirtyReason = "";
+        _session.Workspace.MarkClean();
         RefreshCockpitStatus();
     }
 
@@ -1954,56 +2196,10 @@ public partial class Main : Control
 
     private void BuildPlatformerHud()
     {
-        _platformerHud = new PanelContainer
-        {
-            Position = new Vector2(18, 78),
-            MouseFilter = MouseFilterEnum.Stop
-        };
-        _platformerHud.AddThemeStyleboxOverride("panel", FlatStyle("#202A34", 8));
-        _platformerHud.GuiInput += OnPlatformerHudInput;
+        PackedScene hudScene = GD.Load<PackedScene>("res://PlatformerHud.tscn");
+        _platformerHud = hudScene.Instantiate<PlatformerHudView>();
         _playfield.AddChild(_platformerHud);
-
-        MarginContainer margin = Margins(10, 8, 10, 8);
-        _platformerHud.AddChild(margin);
-        _platformerHudText = new Label
-        {
-            Text = "",
-            CustomMinimumSize = new Vector2(210, 46)
-        };
-        _platformerHudText.AddThemeColorOverride("font_color", new Color("#F7F5EF"));
-        _platformerHudText.AddThemeFontSizeOverride("font_size", 13);
-        margin.AddChild(_platformerHudText);
         RefreshPlatformerHud("READY");
-    }
-
-    private void OnPlatformerHudInput(InputEvent inputEvent)
-    {
-        if (!_editorMode || !_cockpit.Visible)
-            return;
-
-        if (inputEvent is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
-        {
-            if (mouseButton.Pressed)
-            {
-                _platformerHudDragging = true;
-            }
-            else
-            {
-                _platformerHudDragging = false;
-            }
-        }
-        else if (inputEvent is InputEventMouseMotion motion && _platformerHudDragging)
-        {
-            Vector2 desired = _platformerHud.Position + motion.Relative;
-            Vector2 max = new(
-                Mathf.Max(0, _playfield.Size.X - _platformerHud.Size.X),
-                Mathf.Max(0, _playfield.Size.Y - _platformerHud.Size.Y)
-            );
-            _platformerHud.Position = new Vector2(
-                Mathf.Clamp(desired.X, 0, max.X),
-                Mathf.Clamp(desired.Y, 0, max.Y)
-            );
-        }
     }
 
     private static VBoxContainer FamilySectionBody()
@@ -2850,8 +3046,6 @@ public partial class Main : Control
     {
         CardShelf shelf = new(title, definitions);
         shelf.Activated += activate;
-        shelf.CardDragStarted += BeginPlayfieldRevealForDrag;
-        shelf.CardDragEnded += EndPlayfieldRevealForDrag;
         shelf.Forked += fork =>
         {
             MarkSessionDirty($"Forked card {fork.Title}");
@@ -3075,8 +3269,6 @@ public partial class Main : Control
         MarkSessionDirty($"Placed {cardId} card");
         SyncEditorModeToScene();
         _inspectorText.Text = $"{cardId} placed as an independent instance. Duplicate or drag the card again to place another.";
-        if (!dropPosition.HasValue)
-            RevealPlayfieldForNewWorldObject();
     }
 
     private Control BuildProjectilesPanel()
@@ -3535,8 +3727,18 @@ public partial class Main : Control
         _attributeText = CockpitNote("Select a placed object to edit speed, direction, thickness, and slope behavior.");
         inspector.AddChild(_attributeText);
 
+        _bindEnemySpawnButton = Button("Bind Selected Enemy");
+        _bindEnemySpawnButton.Name = "BindEnemySpawn";
+        _bindEnemySpawnButton.Visible = false;
+        _bindEnemySpawnButton.Pressed += BindSelectedEnemyToSpawn;
+        _clearEnemySpawnButton = Button("Clear Spawn Binding");
+        _clearEnemySpawnButton.Name = "ClearEnemySpawnBinding";
+        _clearEnemySpawnButton.Visible = false;
+        _clearEnemySpawnButton.Pressed += ClearSelectedEnemySpawnBinding;
+        inspector.AddChild(ButtonRow(_bindEnemySpawnButton, _clearEnemySpawnButton));
 
         _speedSlider = AttributeSlider(-180, 180, 0, 1);
+        _speedSlider.Name = "SpawnIntervalOrSpeed";
         _speedSlider.ValueChanged += value =>
         {
             if (_updatingAttributeControls)
@@ -3545,10 +3747,13 @@ public partial class Main : Control
             _playfield.SetSelectedSpeed((float)value);
             UpdateAttributeControls(_playfield.GetSelectedWorldObject());
         };
-        inspector.AddChild(CockpitNote("Speed / force"));
+        _speedAttributeLabel = CockpitNote("Speed / force");
+        _speedAttributeLabel.Name = "SpeedAttributeLabel";
+        inspector.AddChild(_speedAttributeLabel);
         inspector.AddChild(_speedSlider);
 
         _thicknessSlider = AttributeSlider(0.3, 3.0, 0.8, 0.1);
+        _thicknessSlider.Name = "SpawnBurstOrThickness";
         _thicknessSlider.ValueChanged += value =>
         {
             if (_updatingAttributeControls)
@@ -3557,10 +3762,13 @@ public partial class Main : Control
             _playfield.SetSelectedThickness((float)value);
             UpdateAttributeControls(_playfield.GetSelectedWorldObject());
         };
-        inspector.AddChild(CockpitNote("Thickness / collision pad"));
+        _thicknessAttributeLabel = CockpitNote("Thickness / collision pad");
+        _thicknessAttributeLabel.Name = "ThicknessAttributeLabel";
+        inspector.AddChild(_thicknessAttributeLabel);
         inspector.AddChild(_thicknessSlider);
 
         _rangeSlider = AttributeSlider(0, 80, 5, 0.5);
+        _rangeSlider.Name = "SpawnMaxActiveOrRange";
         _rangeSlider.ValueChanged += value =>
         {
             if (_updatingAttributeControls)
@@ -3569,7 +3777,9 @@ public partial class Main : Control
             _playfield.SetSelectedRange((float)value);
             UpdateAttributeControls(_playfield.GetSelectedWorldObject());
         };
-        inspector.AddChild(CockpitNote("Range of motion"));
+        _rangeAttributeLabel = CockpitNote("Range of motion");
+        _rangeAttributeLabel.Name = "RangeAttributeLabel";
+        inspector.AddChild(_rangeAttributeLabel);
         inspector.AddChild(_rangeSlider);
 
         _tintPicker = new ColorPickerButton
@@ -3930,35 +4140,9 @@ public partial class Main : Control
 
     private void BuildBossOverlay()
     {
-        _bossOverlay = new ColorRect
-        {
-            Color = new Color("#F7F7F7"),
-            Visible = false
-        };
-        _bossOverlay.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        PackedScene bossScene = GD.Load<PackedScene>("res://BossOverlay.tscn");
+        _bossOverlay = bossScene.Instantiate<BossOverlayView>();
         AddChild(_bossOverlay);
-
-        VBoxContainer document = new()
-        {
-            Position = new Vector2(90, 64),
-            Size = new Vector2(900, 520)
-        };
-        _bossOverlay.AddChild(document);
-
-        Label app = new() { Text = "Quarterly Planning Notes" };
-        app.AddThemeFontSizeOverride("font_size", 24);
-        app.AddThemeColorOverride("font_color", new Color("#25313C"));
-        document.AddChild(app);
-
-        Label copy = new()
-        {
-            Text = "\nQ3 priorities\n\nâ€¢ Review staffing plan and delivery milestones\nâ€¢ Reconcile the operating forecast\nâ€¢ Prepare notes for Monday's status meeting\n\n"
-                 + "Draft workspace â€” press Ctrl+Alt+B to return.",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        copy.AddThemeFontSizeOverride("font_size", 16);
-        copy.AddThemeColorOverride("font_color", new Color("#485664"));
-        document.AddChild(copy);
     }
 
     private void CreateActors()
@@ -3976,8 +4160,6 @@ public partial class Main : Control
             actor.SelectionRequested += SelectActor;
             actor.InspectionRequested += InspectActor;
             actor.PlacementChanged += changed => MarkSessionDirty($"{changed.ActorName} moved");
-            actor.DragStarted += BeginPlayfieldRevealForDrag;
-            actor.DragEnded += EndPlayfieldRevealForDrag;
             _actors.Add(actor);
             _playfield.AddChild(actor);
 
@@ -4009,11 +4191,15 @@ public partial class Main : Control
 
     private void SelectActor(ActorView actor)
     {
+        if (_actorInspectorSection is not null)
+            _actorInspectorSection.Visible = true;
+        _session.Selection.Select(new SelectionRef(SelectionKind.Actor, actor.EntityId, actor.ActorName));
+        // Temporary adapter while visual surfaces resolve SelectionRef directly.
         _selectedActor = actor;
         foreach (ActorView candidate in _actors)
             candidate.Selected = candidate == actor;
 
-        _spritePad.Model = actor.Model;
+        BindSpritePadToActor(actor);
         LoadAnimationEditorForActor(actor);
         RefreshBindingText();
         if (_characterPreview is not null)
@@ -4022,6 +4208,8 @@ public partial class Main : Control
             _spriteEditorPreview.Actor = actor;
         RefreshCharacterWorkbenchStatus();
         RefreshActorInspector();
+        RefreshActorOutliner();
+        UpdateAttributeControls(_playfield.GetSelectedWorldObject());
     }
 
     private void InspectActor(ActorView actor)
@@ -4244,14 +4432,26 @@ public partial class Main : Control
         if (string.IsNullOrWhiteSpace(trimmed))
             return;
 
-        _selectedActor.ActorName = trimmed;
-        if (ReferenceEquals(_selectedActor, _player))
-            _animationEditorName = trimmed;
+        ApplyActorName(_selectedActor, trimmed);
+    }
+
+    private void ApplyActorName(ActorView actor, string name)
+    {
+        actor.ActorName = name;
+        if (ReferenceEquals(actor, _player))
+        {
+            _animationEditorName = name;
+        }
+
+        actor.TooltipText = $"Select {name}";
+        if (!ReferenceEquals(actor, _selectedActor))
+            return;
+        _session.Selection.Select(new SelectionRef(SelectionKind.Actor, actor.EntityId, name, _session.Revision));
 
         RefreshBindingText();
         RefreshCharacterWorkbenchStatus();
         RefreshActorInspector();
-        _selectedActor.TooltipText = $"Select {trimmed}";
+        RefreshActorOutliner();
     }
 
     private void LoadAnimationEditorForActor(ActorView actor)
@@ -4407,7 +4607,7 @@ public partial class Main : Control
     {
         for (int i = 1; i < _actors.Count; i++)
         {
-            if (!_actors[i].Visible)
+            if (!_actors[i].Visible && !_spawnedEnemies.ContainsKey(_actors[i]))
                 return _actors[i];
         }
 
@@ -4425,8 +4625,6 @@ public partial class Main : Control
         enemy.SelectionRequested += SelectActor;
         enemy.InspectionRequested += InspectActor;
         enemy.PlacementChanged += changed => MarkSessionDirty($"{changed.ActorName} moved");
-        enemy.DragStarted += BeginPlayfieldRevealForDrag;
-        enemy.DragEnded += EndPlayfieldRevealForDrag;
         _actors.Add(enemy);
         _playfield.AddChild(enemy);
         return enemy;
@@ -4882,11 +5080,8 @@ public partial class Main : Control
 
     private void SetAnimationEditorFrames(SpriteFrame[] frames)
     {
-        _animationEditorFrames = frames;
-        _animationEditorFrameCount = frames.Length;
+        SpriteStudio.BindTarget(_selectedActor?.EntityId ?? "", frames);
         _focusedClipRow = null;
-        _focusedClipFrames = [];
-        _focusedClipFrameIndex = -1;
         RefreshFocusedClipLabel();
         _tgcStripPreview?.SetFrames(frames);
         if (_tgcStripPreview is not null)
@@ -4994,6 +5189,8 @@ public partial class Main : Control
             SetSelectedEnemyAnimation(_animationEditorName, animationSet, note, _animationEditorSourceId);
         else
             SetPlayerCharacter(_animationEditorName, animationSet, note, _animationEditorSourceId);
+        SpriteStudio.CommitDraft("Animation draft applied");
+        RefreshFocusedClipLabel();
     }
 
     private Dictionary<ActorMotionState, AnimationClipDefinition> BuildEditorClipOverrides()
@@ -5110,11 +5307,8 @@ public partial class Main : Control
 
     private void TriggerDeathAnimation()
     {
-        ApplyDeathStrobeSettings();
         _deathTestSeconds = 1.55;
-        _playerVelocity = Vector2.Zero;
-        _player.MotionState = ActorMotionState.Death;
-        _player.AnimationClock = 0;
+        StartDeathVisual();
         _inspectorText.Text = "Death animation test started. Adjust the Death row, STR, and count, then Apply/Save again.";
     }
 
@@ -5223,6 +5417,8 @@ public partial class Main : Control
 
         JsonSerializerOptions options = new() { WriteIndented = true };
         File.WriteAllText(outputPath, JsonSerializer.Serialize(manifest, options));
+        SpriteStudio.CommitDraft("Animation manifest saved");
+        RefreshFocusedClipLabel();
         _inspectorText.Text = $"{_animationEditorName} animation labels saved.\n\n{outputPath}\n\nThis version records exact optional sequences and timeline events while remaining compatible with old Start/End labels.";
     }
 
@@ -5310,6 +5506,8 @@ public partial class Main : Control
         }
 
         UpdateTgcStripPreview();
+        SpriteStudio.CommitDraft("Animation manifest loaded");
+        RefreshFocusedClipLabel();
         if (showFeedback)
             _inspectorText.Text = $"{_animationEditorName} animation labels loaded.\n\n{inputPath}\n\nPress APPLY ANIM LABELS to use them on the selected actor.";
         return true;
@@ -5331,13 +5529,20 @@ public partial class Main : Control
     {
         string outputPath = GetDefaultLevelPath();
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
+        string sourceSnapshotPath = SaveLevelSnapshotReference(outputPath);
+        PruneEnemySpawnBindings();
+        HashSet<string> boundTemplateIds = _enemySpawnBindings.Values.ToHashSet(StringComparer.Ordinal);
 
         DackLevelManifest manifest = new()
         {
             format = "dacklevel",
             version = 1,
             name = "RAD Test Level",
-            sourceMode = "current-prototype-snapshot-reference",
+            sourceMode = string.IsNullOrWhiteSpace(sourceSnapshotPath)
+                ? "current-prototype-snapshot-reference"
+                : "frozen-working-clone",
+            sourceSnapshotPath = sourceSnapshotPath,
+            sourceSnapshotName = _playfield.CapturedPageSourceName,
             editorMode = _editorMode,
             playsetMode = _playsetMode.ToString(),
             platformerMode = _platformerMode.ToString(),
@@ -5365,15 +5570,28 @@ public partial class Main : Control
             textUnitPixels = _textUnitPixels,
             worldObjects = _playfield.GetPlacedWorldObjects().Select(LevelWorldObject.FromWorldObject).ToList(),
             actors = _actors
-                .Where(actor => actor.Visible || actor.IsPlayable)
-                .Select((actor, index) => LevelActor.FromActor(actor, index))
+                .Where(actor => (actor.Visible || actor.IsPlayable || boundTemplateIds.Contains(actor.EntityId))
+                    && !_spawnedEnemies.ContainsKey(actor))
+                .Select((actor, index) => LevelActor.FromActor(
+                    actor,
+                    index,
+                    string.IsNullOrWhiteSpace(actor.AnimationSourceId)
+                        ? GuessAnimationSourceId(actor.ActorName, actor.IsPlayable)
+                        : actor.AnimationSourceId))
+                .ToList(),
+            enemySpawnBindings = _enemySpawnBindings
+                .Select(pair => LevelEnemySpawnBinding.FromBinding(new EnemySpawnBinding(pair.Key, pair.Value)))
                 .ToList()
         };
 
-        JsonSerializerOptions options = new() { WriteIndented = true };
-        File.WriteAllText(outputPath, JsonSerializer.Serialize(manifest, options));
+        LevelDocument document = LevelDocument.FromManifest(manifest);
+        LevelRepository.SaveAtomic(outputPath, document);
+        _session.Level.Bind(document);
         MarkSessionClean();
-        _inspectorText.Text = $"Level saved.\n\n{outputPath}\n\nThis first .dacklevel pass stores placed toolkit objects, route markers, visible actors, player/gameplay toggles, and the current playset settings. Snapshot image packaging comes next.";
+        string snapshotNote = string.IsNullOrWhiteSpace(sourceSnapshotPath)
+            ? "No captured-page clone was available, so this level retains its existing external-source behavior."
+            : $"Frozen working clone: {sourceSnapshotPath}";
+        _inspectorText.Text = $"Level saved.\n\n{outputPath}\n\n{snapshotNote}\n\nPlaced objects, route markers, actors, gameplay rules, and playset settings were stored. The original document was not edited.";
     }
 
     private void LoadLevel()
@@ -5385,24 +5603,18 @@ public partial class Main : Control
             return;
         }
 
-        DackLevelManifest? manifest;
-        try
+        if (!LevelRepository.TryLoad(inputPath, out LevelDocument? document, out string loadError)
+            || document is null)
         {
-            manifest = JsonSerializer.Deserialize<DackLevelManifest>(File.ReadAllText(inputPath));
-        }
-        catch (Exception ex)
-        {
-            _inspectorText.Text = $"Could not load level.\n\n{ex.Message}";
+            _inspectorText.Text = $"Could not load level.\n\n{loadError}";
             return;
         }
-
-        if (manifest is null)
-        {
-            _inspectorText.Text = "Could not load level: file was empty or invalid.";
-            return;
-        }
+        DackLevelManifest manifest = document.ToManifest();
+        _session.Level.Bind(document);
 
         SetEditorMode(true);
+        ResetEnemySpawnLifecycle(releasePoolOwnership: true);
+        _enemySpawnBindings.Clear();
         _platformerSafetyFloor = manifest.safetyFloor;
         _textTerrainEnabled = manifest.textTerrainEnabled;
         _textDestructionEnabled = manifest.textDestructionEnabled;
@@ -5419,10 +5631,13 @@ public partial class Main : Control
         SetOnomatopoeiaEnabled(manifest.onomatopoeiaEnabled, markDirty: false);
         if (_onomatopoeiaToggleButton is not null)
             _onomatopoeiaToggleButton.Text = _onomatopoeiaEnabled ? "Onomatopoeia: On" : "Onomatopoeia: Off";
-        _platformerScore = manifest.platformerScore;
-        _platformerLives = manifest.platformerLives <= 0 ? 3 : manifest.platformerLives;
-        _playerHealth = manifest.playerHealth <= 0 ? _playerMaxHealth : Mathf.Min(manifest.playerHealth, _playerMaxHealth);
-        _platformerDeaths = manifest.platformerDeaths;
+        PlatformerRuntime.RestoreProgress(
+            manifest.platformerScore,
+            manifest.platformerLives <= 0 ? 3 : manifest.platformerLives,
+            manifest.playerHealth <= 0 ? _playerMaxHealth : Mathf.Min(manifest.playerHealth, _playerMaxHealth),
+            _playerMaxHealth,
+            manifest.platformerDeaths,
+            "EDITOR");
         ClearEnemyShots();
         if (_platformerHud is not null && (manifest.hudX > 0 || manifest.hudY > 0))
             _platformerHud.Position = new Vector2(manifest.hudX, manifest.hudY);
@@ -5439,8 +5654,11 @@ public partial class Main : Control
         if (Enum.TryParse(manifest.playsetMode, out PlaysetMode loadedPlaysetMode))
             SetPlaysetMode(loadedPlaysetMode);
 
+        bool restoredSnapshot = !string.IsNullOrWhiteSpace(manifest.sourceSnapshotPath)
+            && _playfield.TryLoadCapturedPage(manifest.sourceSnapshotPath);
         _playfield.SetPlacedWorldObjects(manifest.worldObjects.Select(worldObject => worldObject.ToWorldObject()));
         RestoreLevelActors(manifest.actors);
+        RestoreEnemySpawnBindings(manifest.enemySpawnBindings);
         ApplyActorScale();
         if (_playfield.HasStartMarker())
             SnapPlayerToStart();
@@ -5449,10 +5667,37 @@ public partial class Main : Control
 
         SyncEditorModeToScene();
         RefreshMotionText();
+        _session.History.Clear();
         MarkSessionClean();
         RefreshCockpitStatus();
-        _inspectorText.Text = $"Level loaded.\n\n{inputPath}\n\nRestored {manifest.worldObjects.Count} placed objects and {manifest.actors.Count} actors.";
+        string snapshotStatus = string.IsNullOrWhiteSpace(manifest.sourceSnapshotPath)
+            ? "Legacy level: no frozen Snapshot reference was stored."
+            : restoredSnapshot
+                ? $"Restored frozen working clone: {manifest.sourceSnapshotName}"
+                : $"Snapshot reference could not be restored: {manifest.sourceSnapshotPath}";
+        _inspectorText.Text = $"Level loaded.\n\n{inputPath}\n\nRestored {manifest.worldObjects.Count} placed objects and {manifest.actors.Count} actors.\n{snapshotStatus}";
     }
+
+    private bool TrySaveLevelSnapshotReference(string levelPath, out string resourcePath)
+    {
+        resourcePath = "";
+        if (!_playfield.HasCapturedPage)
+            return false;
+
+        string levelStem = Path.GetFileNameWithoutExtension(levelPath);
+        string fileName = $"{levelStem}-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png";
+        resourcePath = $"res://snapshots/levels/{fileName}";
+        string absolutePath = ProjectSettings.GlobalizePath(resourcePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);
+        if (_playfield.TrySaveWorkingSnapshot(absolutePath))
+            return true;
+
+        resourcePath = "";
+        return false;
+    }
+
+    private string SaveLevelSnapshotReference(string levelPath)
+        => TrySaveLevelSnapshotReference(levelPath, out string resourcePath) ? resourcePath : "";
 
     private void RestoreLevelActors(List<LevelActor> actors)
     {
@@ -5472,6 +5717,8 @@ public partial class Main : Control
                 CreateEnemySlot();
 
             ActorView actor = _actors[saved.index];
+            if (!string.IsNullOrWhiteSpace(saved.entityId))
+                actor.EntityId = saved.entityId;
             actor.ActorName = string.IsNullOrWhiteSpace(saved.name) ? actor.ActorName : saved.name;
             actor.AnimationSourceId = string.IsNullOrWhiteSpace(saved.animationSourceId) ? saved.animationSource : saved.animationSourceId;
             actor.NativeFacesRight = !actor.AnimationSourceId.Equals("mattz-cat-free", StringComparison.OrdinalIgnoreCase);
@@ -5716,7 +5963,11 @@ public partial class Main : Control
         nameEdit.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         nameEdit.AddThemeFontSizeOverride("font_size", 12);
         StyleLightEditorLineEdit(nameEdit);
-        nameEdit.TextChanged += _ => UpdateTgcStripPreview();
+        nameEdit.TextChanged += _ =>
+        {
+            MarkSpriteStudioDraftDirty("Animation label renamed");
+            UpdateTgcStripPreview();
+        };
         primaryRow.AddChild(nameEdit);
 
         LineEdit start = ClipEndpointEdit(defaultStart, maxFrame);
@@ -5734,7 +5985,11 @@ public partial class Main : Control
             FocusMode = FocusModeEnum.None
         };
         StyleLightEditorCheckBox(pingPong);
-        pingPong.Pressed += UpdateTgcStripPreview;
+        pingPong.Pressed += () =>
+        {
+            MarkSpriteStudioDraftDirty("Ping-pong changed");
+            UpdateTgcStripPreview();
+        };
         primaryRow.AddChild(pingPong);
 
         CheckBox strobe = new()
@@ -5745,12 +6000,20 @@ public partial class Main : Control
             FocusMode = FocusModeEnum.None
         };
         StyleLightEditorCheckBox(strobe);
-        strobe.Pressed += UpdateTgcStripPreview;
+        strobe.Pressed += () =>
+        {
+            MarkSpriteStudioDraftDirty("Strobe changed");
+            UpdateTgcStripPreview();
+        };
         primaryRow.AddChild(strobe);
 
         SpinBox strobeCount = ClipEndpointSpin(0, 20);
         strobeCount.TooltipText = "Strobe pulse count/intensity, 0-20.";
-        strobeCount.ValueChanged += _ => UpdateTgcStripPreview();
+        strobeCount.ValueChanged += _ =>
+        {
+            MarkSpriteStudioDraftDirty("Strobe count changed");
+            UpdateTgcStripPreview();
+        };
         primaryRow.AddChild(strobeCount);
 
         HBoxContainer detailRow = new();
@@ -5818,8 +6081,7 @@ public partial class Main : Control
         if (IsUnavailableClipRow(row) || _animationEditorFrames.Length == 0)
         {
             _focusedClipRow = row;
-            _focusedClipFrames = [];
-            _focusedClipFrameIndex = -1;
+            SpriteStudio.ClearFocus(FocusedClipDisplayName(row));
             RefreshFocusedClipLabel();
             _spriteEditorPreview.Actor = _selectedActor;
             _inspectorText.Text = $"{row.Name.Text} is unavailable for this character. Preview falls back to the selected actor's default idle animation.";
@@ -5829,8 +6091,7 @@ public partial class Main : Control
         if (!TryBuildClipForRow(row, out AnimationClipDefinition clip, out SpriteFrame[] frames, out string error))
         {
             _focusedClipRow = row;
-            _focusedClipFrames = [];
-            _focusedClipFrameIndex = -1;
+            SpriteStudio.ClearFocus(FocusedClipDisplayName(row));
             RefreshFocusedClipLabel();
             _inspectorText.Text = $"{FocusedClipDisplayName(row)} needs attention.\n\n{error}";
             return;
@@ -5838,8 +6099,7 @@ public partial class Main : Control
 
         string label = FocusedClipDisplayName(row);
         _focusedClipRow = row;
-        _focusedClipFrames = frames;
-        _focusedClipFrameIndex = -1;
+        SpriteStudio.FocusClip(label, frames);
         RefreshFocusedClipLabel();
         _spriteEditorPreview.ShowFrames(frames, label);
         string eventSummary = clip.Events.Count == 0 ? "no timeline events" : $"{clip.Events.Count} timeline event(s)";
@@ -5982,6 +6242,7 @@ public partial class Main : Control
 
     private void OnClipSequenceChanged(TgcClipRow row)
     {
+        MarkSpriteStudioDraftDirty("Animation sequence or events changed");
         UpdateTgcStripPreview();
         if (ReferenceEquals(_focusedClipRow, row))
             PreviewTgcClipRow(row);
@@ -6003,10 +6264,7 @@ public partial class Main : Control
             return;
         }
 
-        if (_focusedClipFrameIndex < 0)
-            _focusedClipFrameIndex = delta >= 0 ? 0 : _focusedClipFrames.Length - 1;
-        else
-            _focusedClipFrameIndex = Mathf.PosMod(_focusedClipFrameIndex + delta, _focusedClipFrames.Length);
+        SpriteStudio.StepFocusedFrame(delta);
 
         string label = FocusedClipDisplayName(_focusedClipRow);
         _spriteEditorPreview.ShowFrames(_focusedClipFrames, label, _focusedClipFrameIndex);
@@ -6022,9 +6280,8 @@ public partial class Main : Control
             return;
         }
 
-        _focusedClipFrames = BuildFramesForClipRow(_focusedClipRow);
-        _focusedClipFrameIndex = -1;
         string label = FocusedClipDisplayName(_focusedClipRow);
+        SpriteStudio.FocusClip(label, BuildFramesForClipRow(_focusedClipRow));
         _spriteEditorPreview.ShowFrames(_focusedClipFrames, label);
         RefreshFocusedClipLabel();
         _inspectorText.Text = $"{label} is looping as the focused clip.";
@@ -6045,7 +6302,8 @@ public partial class Main : Control
         string frame = _focusedClipFrameIndex >= 0 && _focusedClipFrames.Length > 0
             ? $"frame {_focusedClipFrameIndex + 1}/{_focusedClipFrames.Length}"
             : $"{_focusedClipFrames.Length} frame sequence";
-        _focusedClipLabel.Text = $"Focused clip: {label}\n{frame}";
+        string draft = SpriteStudio.IsDirty ? "  •  UNSAVED DRAFT" : "";
+        _focusedClipLabel.Text = $"Focused clip: {label}{draft}\n{frame}";
     }
 
     private static string FocusedClipDisplayName(TgcClipRow row)
@@ -6065,6 +6323,7 @@ public partial class Main : Control
             changed.Text = "-";
             partner.Text = "-";
             _syncingClipUnavailable = false;
+            MarkSpriteStudioDraftDirty("Animation availability changed");
             UpdateTgcStripPreview();
             return;
         }
@@ -6092,7 +6351,15 @@ public partial class Main : Control
             _syncingClipUnavailable = false;
         }
 
+        MarkSpriteStudioDraftDirty("Animation endpoints changed");
         UpdateTgcStripPreview();
+    }
+
+    private void MarkSpriteStudioDraftDirty(string reason)
+    {
+        SpriteStudio.MarkDirty(reason);
+        RefreshFocusedClipLabel();
+        RefreshCharacterWorkbenchStatus();
     }
 
     private static string NormalizeClipName(string value)
@@ -6119,9 +6386,84 @@ public partial class Main : Control
 
     private void ForkSelected()
     {
+        if (SpriteStudio.PixelPad.IsDirty)
+        {
+            _inspectorText.Text = "Apply or Cancel the live pixel draft before forking a sprite card.";
+            RefreshSpritePadDraftStatus();
+            return;
+        }
+
         _selectedActor.Model = _selectedActor.Model.Fork();
-        _spritePad.Model = _selectedActor.Model;
+        BindSpritePadToActor(_selectedActor);
         RefreshBindingText();
+    }
+
+    private bool BindSpritePadToActor(ActorView actor)
+    {
+        SpritePadDraftSession draft = SpriteStudio.PixelPad;
+        if (!draft.TryBind(actor.EntityId, actor.Model))
+        {
+            _inspectorText.Text = $"The live pixel pad still has unapplied changes for {draft.TargetActorId}. Apply or Cancel them before editing another sprite.";
+            RefreshSpritePadDraftStatus();
+            return false;
+        }
+
+        _spritePad.Model = actor.Model;
+        RefreshSpritePadDraftStatus();
+        return true;
+    }
+
+    private void ApplySpritePadDraft()
+    {
+        IWorkspaceCommand? command = SpriteStudio.PixelPad.CreateApplyCommand();
+        if (command is null)
+        {
+            _inspectorText.Text = "The live pixel draft is already clean.";
+            RefreshSpritePadDraftStatus();
+            return;
+        }
+
+        _session.Execute(command);
+        _inspectorText.Text = "Live sprite pixels applied as one undoable workspace change. The source artwork remains untouched.";
+        RefreshSpritePadDraftStatus();
+    }
+
+    private void CancelSpritePadDraft()
+    {
+        bool restored = SpriteStudio.PixelPad.Cancel();
+        _inspectorText.Text = restored
+            ? "Live pixel changes cancelled; the sprite was restored to its previous working pixels."
+            : "The live pixel draft is already clean.";
+        RefreshSpritePadDraftStatus();
+    }
+
+    private void ResetSelectedFigure()
+    {
+        SpritePadDraftSession draft = SpriteStudio.PixelPad;
+        if (!draft.TryBind(_selectedActor.EntityId, _selectedActor.Model))
+        {
+            _inspectorText.Text = "Apply or Cancel the current live pixel draft before resetting another sprite.";
+            RefreshSpritePadDraftStatus();
+            return;
+        }
+
+        _selectedActor.Model.ResetToProcedural();
+        _inspectorText.Text = "Procedural figure loaded into the live pixel draft. Apply or Cancel this change.";
+        RefreshSpritePadDraftStatus();
+    }
+
+    private void RefreshSpritePadDraftStatus()
+    {
+        if (_spritePadDraftStatus is null)
+            return;
+
+        SpritePadDraftSession draft = SpriteStudio.PixelPad;
+        _spritePadDraftStatus.Text = draft.IsDirty
+            ? $"UNAPPLIED PIXELS  •  {draft.TargetActorId}"
+            : "PIXEL DRAFT CLEAN";
+        _spritePadDraftStatus.AddThemeColorOverride(
+            "font_color",
+            draft.IsDirty ? new Color("#B54835") : new Color("#52606D"));
     }
 
     private void RefreshBindingText()
@@ -6234,8 +6576,7 @@ public partial class Main : Control
             _desktopOverlaySurface.Cat.TextAware = configuredCat.TextAware;
         }
 
-        _desktopOverlayActive = true;
-        _bossMode = false;
+        PresentationSafety.EnterOverlay();
         _desktopParked = false;
         _launchScreenActive = false;
         _workspace.Visible = false;
@@ -6283,8 +6624,7 @@ public partial class Main : Control
         }
 
         _desktopOverlayHost.Restore(GetWindow());
-        _desktopOverlayActive = false;
-        _bossMode = _overlayBossModeWasActive;
+        PresentationSafety.ExitOverlay(_overlayBossModeWasActive);
         _launchScreenActive = _overlayLaunchWasActive;
         _workspace.Visible = _overlayWorkspaceWasVisible;
         _bossOverlay.Visible = _overlayBossWasVisible;
@@ -6322,8 +6662,8 @@ public partial class Main : Control
         if (_overlayInteractionMode)
             EndOverlayInteraction("Preparing a clean monitor capture.");
         _desktopOverlaySurface.Suspended = true;
-        _liveRefreshInProgress = true;
-        _liveRefreshCaptureDelayFrames = 2;
+        if (!PresentationSafety.TryBeginRefresh(2))
+            return;
         _inspectorText.Text = "Live Source refresh requested. DACK visuals are temporarily hidden; capturing monitor 0 once, then analyzing a candidate Snapshot.";
         RefreshCockpitStatus();
     }
@@ -6332,10 +6672,8 @@ public partial class Main : Control
     {
         if (!_liveRefreshInProgress)
             return;
-        if (--_liveRefreshCaptureDelayFrames > 0)
+        if (!PresentationSafety.AdvanceRefreshCaptureDelay())
             return;
-
-        _liveRefreshInProgress = false;
         try
         {
             Image? capture = DisplayServer.ScreenGetImage(0);
@@ -6358,14 +6696,14 @@ public partial class Main : Control
                 return;
             }
 
-            _liveRefreshCandidate = candidate;
+            PresentationSafety.PresentCandidate(candidate);
             ShowLiveRefreshReview(candidate);
         }
         catch (Exception exception)
         {
             if (_desktopOverlaySurface is not null)
                 _desktopOverlaySurface.Suspended = false;
-            _liveRefreshCandidate = null;
+            PresentationSafety.CancelRefresh("Snapshot refresh failed");
             GD.PushError($"Live Source refresh failed: {exception}");
             _inspectorText.Text = $"Live Source refresh failed safely: {exception.Message}. The previous Snapshot remains active.";
         }
@@ -6376,12 +6714,12 @@ public partial class Main : Control
         BeginOverlayInteraction();
         if (!_overlayInteractionMode)
         {
-            _liveRefreshCandidate = null;
+            PresentationSafety.CancelRefresh("Snapshot candidate review unavailable");
             _inspectorText.Text = "The candidate was analyzed but could not be reviewed because Interaction Mode is unavailable. The previous Snapshot remains active.";
             return;
         }
 
-        _overlayInteractionSecondsRemaining = 45.0;
+        PresentationSafety.ExtendInteraction(45.0);
         AnalysisRevision analysis = candidate.Analysis;
         _liveRefreshDialog = new ConfirmationDialog
         {
@@ -6407,12 +6745,11 @@ public partial class Main : Control
 
     private void ApplyLiveRefreshCandidate()
     {
-        CapturedPageFrame? candidate = _liveRefreshCandidate;
+        CapturedPageFrame? candidate = PresentationSafety.TakeCandidate();
         if (candidate is null)
             return;
 
         CloseLiveRefreshDialog(discardCandidate: false);
-        _liveRefreshCandidate = null;
         _playfield.CommitCapturedPage(candidate);
         if (_playfield.TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? map))
             _desktopOverlaySurface?.BindTextSurfaceMap(map);
@@ -6451,13 +6788,12 @@ public partial class Main : Control
             dialog.QueueFree();
         }
         if (discardCandidate)
-            _liveRefreshCandidate = null;
+            PresentationSafety.CancelRefresh("Snapshot candidate discarded");
     }
 
     private void CancelLiveSourceRefresh()
     {
-        _liveRefreshInProgress = false;
-        _liveRefreshCaptureDelayFrames = 0;
+        PresentationSafety.CancelRefresh();
         CloseLiveRefreshDialog(discardCandidate: true);
         if (_desktopOverlaySurface is not null && !_bossMode)
             _desktopOverlaySurface.Suspended = false;
@@ -6484,12 +6820,14 @@ public partial class Main : Control
             _inspectorText.Text = "Live interaction is unavailable because Ctrl+Alt+I could not be registered. Passive overlay remains safe.";
             return;
         }
-        if (_desktopOverlaySurface is null || !_desktopOverlayHost.SetInteractionMode(GetWindow(), true))
+        if (_desktopOverlaySurface is null || !PresentationSafety.TryArmInteraction(OverlayInteractionTimeoutSeconds))
             return;
-
+        if (!_desktopOverlayHost.SetInteractionMode(GetWindow(), true))
+        {
+            PresentationSafety.ReleaseInteraction("Native desktop interaction could not be armed");
+            return;
+        }
         _overlayPreviousSelectedActor = _selectedActor;
-        _overlayInteractionMode = true;
-        _overlayInteractionSecondsRemaining = OverlayInteractionTimeoutSeconds;
         _desktopOverlaySurface.InteractionMode = true;
         _inspectorText.Text = "Live interaction armed for 20 seconds. Right-click or drag the cat. Esc or Ctrl+Alt+I immediately restores desktop passthrough.";
         RefreshCockpitStatus();
@@ -6521,8 +6859,7 @@ public partial class Main : Control
         if (_desktopOverlaySurface is not null)
             _desktopOverlaySurface.InteractionMode = false;
         _desktopOverlayHost.SetInteractionMode(GetWindow(), false);
-        _overlayInteractionMode = false;
-        _overlayInteractionSecondsRemaining = 0;
+        PresentationSafety.ReleaseInteraction(status);
         if (restoreSelection && _overlayPreviousSelectedActor is not null && _actors.Contains(_overlayPreviousSelectedActor))
             SelectActor(_overlayPreviousSelectedActor);
         _overlayPreviousSelectedActor = null;
@@ -6536,7 +6873,7 @@ public partial class Main : Control
         if (!_overlayInteractionMode)
             return;
 
-        _overlayInteractionSecondsRemaining = OverlayInteractionTimeoutSeconds;
+        PresentationSafety.ExtendInteraction(OverlayInteractionTimeoutSeconds);
         InspectActor(cat);
     }
 
@@ -6548,7 +6885,7 @@ public partial class Main : Control
                 CancelLiveSourceRefresh();
             if (_overlayInteractionMode)
                 EndOverlayInteraction("Interaction released by Boss.");
-            _bossMode = !_bossMode;
+            PresentationSafety.SetBoss(!_bossMode);
             if (_bossMode)
                 StopAllAudio();
             if (_desktopOverlaySurface is not null)
@@ -6561,7 +6898,7 @@ public partial class Main : Control
         }
 
         DismissLaunchScreen();
-        _bossMode = !_bossMode;
+        PresentationSafety.SetBoss(!_bossMode);
         if (_bossMode)
             StopAllAudio();
         _workspace.Visible = !_bossMode;
@@ -6583,7 +6920,6 @@ public partial class Main : Control
         {
             _soundCardPlayer.StopAll();
             _cockpit.Visible = false;
-            _resumePlayWhenCockpitCloses = false;
             _brickbatOverlay.HudEditable = false;
             SyncEditorModeToScene();
             _playfield.QueueRedraw();
@@ -6609,29 +6945,28 @@ public partial class Main : Control
     private void ToggleCockpit()
     {
         DismissLaunchScreen();
-        if (_floatingInspector is not null && _floatingInspector.Visible)
-            CloseFloatingInspector();
-        if (_cockpit.Visible)
+        bool anyEditorSurfaceVisible = _cockpit.Visible
+            || _floatingInspector is { Visible: true }
+            || _sidebar is { Visible: true }
+            || _snapshotWorkshop is { Visible: true };
+        if (anyEditorSurfaceVisible)
         {
-            bool resumePlay = _resumePlayWhenCockpitCloses;
-            _resumePlayWhenCockpitCloses = false;
             _soundCardPlayer.StopAll();
+            if (_snapshotWorkshop is { Visible: true })
+                CloseSnapshotWorkshop();
+            if (_floatingInspector is { Visible: true })
+                CloseFloatingInspector();
+            if (_sidebar is { Visible: true })
+                CloseSpritePanel();
             _cockpit.Visible = false;
-            if (resumePlay)
-                SetEditorMode(false);
         }
         else
         {
-            _resumePlayWhenCockpitCloses = !_editorMode;
-            if (!_editorMode)
-                SetEditorMode(true);
-
             _cockpit.Visible = true;
             FitCockpitToViewport();
             PlaySound("document-book-open");
         }
 
-        _brickbatOverlay.HudEditable = _cockpit.Visible;
         SyncEditorModeToScene();
         _playfield.QueueRedraw();
         RefreshCockpitStatus();
@@ -6643,13 +6978,11 @@ public partial class Main : Control
     {
         if (_editorMode)
         {
-            _resumePlayWhenCockpitCloses = false;
             _simulationStopped = false;
             SetEditorMode(false);
             return;
         }
 
-        _resumePlayWhenCockpitCloses = true;
         SetEditorMode(true);
         _cockpit.Visible = true;
         FitCockpitToViewport();
@@ -6657,6 +6990,36 @@ public partial class Main : Control
         PlaySound("document-book-open");
         SyncEditorModeToScene();
         RefreshCockpitStatus();
+        UpdateCursorMode();
+    }
+
+    private void EnterPlayMode()
+    {
+        DismissLaunchScreen();
+        _simulationStopped = false;
+        if (!_editorMode && !_simulationFrozen)
+        {
+            _cockpit.Visible = false;
+            SyncEditorModeToScene();
+            RefreshCockpitStatus();
+            UpdateCursorMode();
+            return;
+        }
+
+        SetEditorMode(false);
+    }
+
+    private void EnterEditMode()
+    {
+        DismissLaunchScreen();
+        if (!_editorMode)
+            SetEditorMode(true);
+
+        _cockpit.Visible = true;
+        FitCockpitToViewport();
+        SyncEditorModeToScene();
+        RefreshCockpitStatus();
+        RefreshUiState();
         UpdateCursorMode();
     }
 
@@ -6751,17 +7114,11 @@ public partial class Main : Control
             if (enemy.HomePosition != Vector2.Zero)
                 enemy.Position = enemy.HomePosition;
         }
+        ResetEnemySpawnLifecycle();
         _defeatedEnemies.Clear();
         _enemyHealth.Clear();
-        _platformerScore = 0;
-        _platformerLives = 3;
-        _platformerDeaths = 0;
-        _playerHealth = _playerMaxHealth;
-        _goalReached = false;
-        _contactInvulnerabilitySeconds = 1.25;
-        _hazardArmDelaySeconds = 1.0;
+        PlatformerRuntime.ResetForNewRun();
         ResetCurrentPlayset(_playsetMode);
-        _platformerStatus = "RESET";
         SyncEditorModeToScene();
         RefreshCockpitStatus();
         RefreshPlatformerHud("RESET");
@@ -6802,6 +7159,10 @@ public partial class Main : Control
         string latestPath = GetDefaultSnapshotPath();
         File.Copy(outputPath, latestPath, true);
         File.Copy(metadataPath, Path.ChangeExtension(latestPath, ".json"), true);
+        _session.Workspace.BindSnapshot(new WorkspaceSnapshotIdentity(
+            manifest.snapshotId,
+            manifest.analysisRevisionId,
+            manifest.sourceName));
         _simulationFrozen = true;
         SyncEditorModeToScene();
         _inspectorText.Text = $"Snapshot saved.\n\n{outputPath}\n\nThe original source remains untouched; this native-resolution working clone is now the level's reusable Snapshot.";
@@ -6839,9 +7200,10 @@ public partial class Main : Control
 
     private void SetEditorMode(bool enabled)
     {
-        _editorMode = enabled;
-        _simulationFrozen = enabled;
-        _simulationStopped = false;
+        if (enabled)
+            _session.Play.EnterEdit();
+        else
+            _session.Play.EnterPlay();
         SyncEditorModeToScene();
         if (_editorMode)
         {
@@ -6851,23 +7213,19 @@ public partial class Main : Control
             foreach (ActorView enemy in _defeatedEnemies)
                 enemy.Visible = true;
             _defeatedEnemies.Clear();
+            ResetEnemySpawnLifecycle();
             _enemyHealth.Clear();
-            _platformerStatus = "EDITOR";
+            PlatformerRuntime.EnterEditor();
             _inspectorText.Text = "Editor mode enabled.\n\nMarkers, enemies, and toolkit objects are draggable/scalable. Enemy AI and shots are paused for safe layout.";
         }
         else
         {
-            _resumePlayWhenCockpitCloses = false;
+            ResetEnemySpawnLifecycle();
             _soundCardPlayer.StopAll();
             _cockpit.Visible = false;
             CloseFloatingInspector();
             CloseSpritePanel();
-            _platformerLives = Mathf.Max(1, _platformerLives);
-            _playerHealth = _playerMaxHealth;
-            _goalReached = false;
-            _platformerStatus = "PLAY";
-            _contactInvulnerabilitySeconds = 1.25;
-            _hazardArmDelaySeconds = 1.0;
+            PlatformerRuntime.EnterPlay();
             ClearPlayerShots();
             ClearEnemyShots();
             _enemyVelocities.Clear();
@@ -6890,14 +7248,14 @@ public partial class Main : Control
         // returns only in Build mode; playsets that genuinely use pointing can
         // opt into the cursor separately without restoring the menu strip.
         if (_playsetToolbar is not null)
-            _playsetToolbar.Visible = _editorMode && !_launchScreenActive && !_bossMode;
+            _playsetToolbar.Visible = _editorMode && _cockpit.Visible && !_launchScreenActive && !_bossMode;
 
         _playfield.EditorMode = _editorMode;
         _playfield.ShowEditorOnlyObjects = _editorMode;
         _playfield.SimulationPaused = _simulationFrozen;
         bool hudEditing = _editorMode && _cockpit.Visible && !_sidebar.Visible;
         if (_platformerHud is not null)
-            _platformerHud.MouseFilter = hudEditing ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
+            _platformerHud.HudEditable = hudEditing;
         _brickbatOverlay.HudEditable = hudEditing;
         _brickbatOverlay.Paused = _editorMode || _simulationFrozen || _playsetMode != PlaysetMode.Brickbat;
         if (_pinballOverlay is not null)
@@ -7000,11 +7358,11 @@ public partial class Main : Control
         string mode = PlaysetModeLabel(_playsetMode);
         string authority = _editorMode ? "BUILD" : "PLAY";
         string simulation = _simulationStopped ? "STOPPED" : _editorMode || _simulationFrozen ? "FROZEN" : "RUNNING";
-        string dirty = _sessionDirty ? "DIRTY" : "SAVED";
+        string dirty = _session.Workspace.IsDirty ? "DIRTY" : "SAVED";
         string overlay = _desktopOverlayActive
             ? _overlayInteractionMode ? "  â€¢  LIVE OVERLAY INTERACTION" : "  â€¢  LIVE OVERLAY 0"
             : "";
-        _cockpitStatus.Text = $"{authority}  â€¢  {simulation}  â€¢  {mode}  â€¢  {dirty}{overlay}  â€¢  {_playfield.Ocr.StatusText}  â€¢  R reset  â€¢  F6 build/play  â€¢  F7 freeze  â€¢  Esc cockpit";
+        _cockpitStatus.Text = $"{authority}  •  {simulation}  •  {mode}  •  {dirty}{overlay}  •  {_playfield.Ocr.StatusText}  •  P play  •  E edit  •  R reset  •  F7 freeze  •  Esc editor";
 
         if (_transportModeButton is not null)
             _transportModeButton.Text = _editorMode ? "Run (F6)" : "Build (F6)";
@@ -7030,22 +7388,24 @@ public partial class Main : Control
     {
         if (_cockpitTabs is null)
             return;
-
-        string target = _playsetMode switch
-        {
-            PlaysetMode.Brickbat => "Paddle",
-            PlaysetMode.Pinball => "Ball / Table",
-            PlaysetMode.Overhead => "Overhead",
-            _ => "Side View"
-        };
-
-        SelectCockpitTab(target);
+        if (_familyPresetPicker is not null)
+            _familyPresetPicker.Select((int)_playsetMode);
+        RefreshWorkspaceContributions();
     }
 
     private void SelectCockpitTab(string target)
     {
         if (_cockpitTabs is null)
             return;
+
+        target = target switch
+        {
+            "Enemies" => "Actors",
+            "Objects" or "Side View" or "Paddle" or "Ball / Table" or "Overhead" => "World",
+            "Projectiles" or "Sounds" => "Effects",
+            "Builder" => "Assets",
+            _ => target
+        };
 
         for (int i = 0; i < _cockpitTabs.GetTabCount(); i++)
         {
@@ -7150,8 +7510,6 @@ public partial class Main : Control
 
         bool cockpitWasVisible = _cockpit.Visible;
         _dualMonitorLayout = false;
-        _cockpitHiddenForDrag = false;
-        _restoreCockpitAfterDrag = false;
         _cockpit.Reparent(_playfield, false);
         if (_snapshotWorkshop is not null)
             _snapshotWorkshop.Reparent(this, false);
@@ -7167,62 +7525,6 @@ public partial class Main : Control
         FitCockpitToViewport();
         SyncEditorModeToScene();
         _inspectorText.Text = status;
-    }
-
-    private void BeginPlayfieldRevealForDrag()
-    {
-        if (_dualMonitorLayout || _cockpitHiddenForDrag || _cockpit is null)
-            return;
-
-        // Button-placement reveals the canvas before a drag can begin because
-        // world objects are drawn by the playfield below the Cockpit. Adopt
-        // that pending handoff on the first mouse-down, then restore normally.
-        if (!_cockpit.Visible)
-        {
-            if (_restoreCockpitAfterDrag)
-                _cockpitHiddenForDrag = true;
-            return;
-        }
-
-        _restoreCockpitAfterDrag = true;
-        _cockpitHiddenForDrag = true;
-        _cockpit.Visible = false;
-        if (_floatingInspector is not null)
-            _floatingInspector.Visible = false;
-        _brickbatOverlay.HudEditable = false;
-        _playfield.QueueRedraw();
-        UpdateCursorMode();
-    }
-
-    private void RevealPlayfieldForNewWorldObject()
-    {
-        if (_dualMonitorLayout || _cockpitHiddenForDrag || _cockpit is null || !_cockpit.Visible)
-            return;
-
-        _restoreCockpitAfterDrag = true;
-        _cockpit.Visible = false;
-        if (_floatingInspector is not null)
-            _floatingInspector.Visible = false;
-        _brickbatOverlay.HudEditable = false;
-        _playfield.QueueRedraw();
-        UpdateCursorMode();
-    }
-
-    private void EndPlayfieldRevealForDrag()
-    {
-        if (!_cockpitHiddenForDrag)
-            return;
-
-        _cockpitHiddenForDrag = false;
-        if (_restoreCockpitAfterDrag && !_bossMode && !_desktopParked)
-        {
-            _cockpit.Visible = true;
-            FitCockpitToViewport();
-        }
-        _restoreCockpitAfterDrag = false;
-        SyncEditorModeToScene();
-        RefreshCockpitStatus();
-        UpdateCursorMode();
     }
 
     private void SetPlaysetMode(PlaysetMode mode)
@@ -7406,26 +7708,20 @@ public partial class Main : Control
         RefreshMotionText();
     }
 
-    private void UpdatePlayer(double delta)
+    private void UpdatePlayer(double delta, PlatformerWorldQuery? capturedWorld)
     {
         if (_player is null || _bossMode || _editorMode || _playsetMode != PlaysetMode.Platformer)
             return;
 
         float dt = (float)delta;
-        if (_deathTestSeconds > 0)
+        PlatformerDeathPreviewResult deathPreview = PlatformerRuntime.AdvanceDeathPreview(delta);
+        if (deathPreview != PlatformerDeathPreviewResult.None)
         {
-            _deathTestSeconds -= delta;
             _player.MotionState = ActorMotionState.Death;
             _player.QueueRedraw();
-            if (_deathTestSeconds <= 0)
+            if (deathPreview == PlatformerDeathPreviewResult.RespawnReady)
             {
                 _player.StrobeEnabled = false;
-                if (_platformerLives <= 0)
-                {
-                    _platformerLives = 3;
-                    _playerHealth = _playerMaxHealth;
-                    _platformerStatus = "TRY AGAIN";
-                }
                 SnapPlayerToStart();
             }
 
@@ -7436,80 +7732,42 @@ public partial class Main : Control
         _hazardArmDelaySeconds = Mathf.Max(0, (float)_hazardArmDelaySeconds - dt);
         float unit = _textUnitPixels;
         float motionUnit = Mathf.Max(unit, 10f);
-        float inputX = Input.GetAxis("dack_left", "dack_right");
-        bool jumpPressed = Input.IsActionJustPressed("dack_jump");
-        bool shootPressed = Input.IsActionJustPressed("dack_shoot");
-        bool upHeld = Input.IsActionPressed("dack_up");
-        bool downHeld = Input.IsActionPressed("dack_down");
+        PlatformerIntent intent = _platformerIntentSource.ReadIntent();
         Rect2 actorBounds = new(_playerPosition, _player.Size);
-        bool onLadder = _playfield.IsTouchingLadder(actorBounds);
         bool onPlacedLadder = _playfield.TryGetLadderClimbCenter(actorBounds, out float ladderCenterX);
+        bool onTextClimbSurface = _playfield.IsTouchingTextClimbSurface(actorBounds);
+        bool onLadder = onPlacedLadder || onTextClimbSurface;
         Vector2 slideVelocity = _playfield.GetSlideVelocity(actorBounds);
-
-        float maxSpeed = motionUnit * 16f;
-        float acceleration = motionUnit * 70f;
-        float friction = motionUnit * 78f;
-        float gravity = motionUnit * 58f * _gravityScale;
-        float jumpSpeed = motionUnit * 24f;
         Vector2 conveyorVelocity = _playfield.GetConveyorVelocity(actorBounds);
-
-        if (!Mathf.IsZeroApprox(inputX))
-        {
-            _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, inputX * maxSpeed, acceleration * dt);
-            _player.FacingRight = inputX > 0;
-        }
-        else
-        {
-            _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, 0, friction * dt);
-        }
-
-        bool crawlingText = _platformerMode == PlatformerMode.Vertical && _playfield.HasCapturedPage && onLadder && (upHeld || downHeld);
-        if (_platformerMode == PlatformerMode.Vertical && onLadder && (upHeld || downHeld))
-        {
-            float climb = (downHeld ? 1f : 0f) - (upHeld ? 1f : 0f);
-            _playerVelocity.Y = climb * motionUnit * 11f;
-            if (crawlingText)
-                _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, inputX * motionUnit * 6f, acceleration * 0.5f * dt);
-            _playerOnGround = false;
-        }
-        else
-        {
-            if (jumpPressed && (_playerOnGround || onLadder))
-            {
-                _playerVelocity.Y = -jumpSpeed;
-                PlaySound("platformer-jump");
-            }
-
-            _playerVelocity.Y += gravity * dt;
-        }
-
-        if (slideVelocity != Vector2.Zero)
-        {
-            _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, slideVelocity.X, Mathf.Abs(slideVelocity.X) * 5f * dt + motionUnit * 16f * dt);
-            if (slideVelocity.Y > 0)
-                _playerVelocity.Y = Mathf.MoveToward(_playerVelocity.Y, slideVelocity.Y, Mathf.Abs(slideVelocity.Y) * 3f * dt + motionUnit * 18f * dt);
-        }
-
-        if (conveyorVelocity != Vector2.Zero)
-        {
-            _playerVelocity += conveyorVelocity * dt;
-            if (conveyorVelocity.Y < 0)
-                _playerVelocity.Y = Mathf.Min(_playerVelocity.Y, conveyorVelocity.Y * 0.18f);
-        }
-
-        Vector2 next = _playerPosition;
-        if (onPlacedLadder && (upHeld || downHeld))
-        {
-            float ladderAlignedX = ladderCenterX - _player.Size.X * 0.5f;
-            next.X = Mathf.MoveToward(next.X, ladderAlignedX, motionUnit * 18f * dt);
-            _playerVelocity.X = Mathf.MoveToward(_playerVelocity.X, 0f, friction * 1.5f * dt);
-        }
-        next.X += _playerVelocity.X * dt;
         Rect2 playBounds = _playfield.PlayBounds;
-        next.X = Mathf.Clamp(next.X, playBounds.Position.X, Mathf.Max(playBounds.Position.X, playBounds.End.X - _player.Size.X));
-
-        next.Y += _playerVelocity.Y * dt;
-        ResolveVerticalCollisions(ref next);
+        PlatformerLocomotionResult locomotion = PlatformerLocomotion.Step(
+            intent,
+            new PlatformerLocomotionContext(
+                _playerPosition,
+                _playerVelocity,
+                _player.Size,
+                playBounds,
+                motionUnit,
+                _gravityScale,
+                _playerOnGround,
+                onLadder,
+                onPlacedLadder,
+                ladderCenterX,
+                onTextClimbSurface,
+                slideVelocity,
+                conveyorVelocity,
+                _player.FacingRight,
+                PlatformerLocomotionTuning.PlayerDefault),
+            dt);
+        Vector2 next = locomotion.ProposedPosition;
+        _playerVelocity = locomotion.Velocity;
+        _player.FacingRight = locomotion.FacingRight;
+        if (locomotion.IsClimbing)
+            _playerOnGround = false;
+        if (locomotion.JumpStarted)
+            PlaySound("platformer-jump");
+        PlatformerWorldQuery world = capturedWorld ?? CapturePlatformerWorldQuery();
+        ResolveVerticalCollisions(world, ref next);
 
         if (!_platformerSafetyFloor && next.Y > playBounds.End.Y + _fallDeathHeightUnits * _textUnitPixels)
         {
@@ -7530,44 +7788,45 @@ public partial class Main : Control
         _playerPosition = next;
         _player.Position = _playerPosition;
         _contactInvulnerabilitySeconds = Mathf.Max(0, (float)_contactInvulnerabilitySeconds - dt);
-        if (TryReachGoal())
+        if (TryReachGoal(world))
             return;
 
-        if (TryPlayerEnemyContact())
+        PlatformerActorContact? hostileContact = _enemyAiEnabled
+            && _hazardArmDelaySeconds <= 0
+            && _contactInvulnerabilitySeconds <= 0
+            && _deathTestSeconds <= 0
+                ? world.FindHostileContact(PlayerHitBounds())
+                : null;
+        if (hostileContact is PlatformerActorContact contact)
         {
             PlaySound("enemy-contact");
-            KillPlayer(PlayerContactDeathReason());
+            KillPlayer($"{contact.ActorName.ToUpperInvariant()} CONTACT");
             return;
         }
 
-        if (shootPressed && _gunEnabled)
+        if (intent.FirePressed && _gunEnabled)
             FirePlayerShot();
 
         UpdatePlayerShots(dt);
-        UpdatePlayerAnimation(inputX, crawlingText);
+        UpdatePlayerAnimation(intent.Horizontal, locomotion.IsClimbing);
         _player.QueueRedraw();
         RefreshMotionText();
     }
 
-    private bool TryReachGoal()
+    private bool TryReachGoal(PlatformerWorldQuery world)
     {
         if (_goalReached || _player is null)
             return false;
 
-        Rect2? goalBounds = _playfield.GetGoalBounds();
-        if (goalBounds is null)
-            return false;
-
         Rect2 playerBounds = PlayerHitBounds();
-        if (!playerBounds.Intersects(goalBounds.Value, true))
+        if (!world.ReachedGoal(playerBounds) || world.GoalBounds is not Rect2 goalBounds)
             return false;
 
-        _goalReached = true;
-        _platformerScore += 1000;
-        _platformerStatus = "GOAL!";
+        if (!PlatformerRuntime.TryCompleteGoal())
+            return false;
         _contactInvulnerabilitySeconds = 1.0;
         ClearEnemyShots();
-        _playfield.ThrowComicImpact(goalBounds.Value.GetCenter(), "GOAL", 1.9f);
+        _playfield.ThrowComicImpact(goalBounds.GetCenter(), "GOAL", 1.9f);
         PlaySound("power-up");
         RefreshPlatformerHud("GOAL! +1000");
         return true;
@@ -7739,11 +7998,12 @@ public partial class Main : Control
         }
     }
 
-    private void UpdateEnemies(float dt)
+    private void UpdateEnemies(float dt, PlatformerWorldQuery? capturedWorld)
     {
         if (_player is null || _bossMode || _playsetMode != PlaysetMode.Platformer || !_enemyAiEnabled)
             return;
 
+        PlatformerWorldQuery world = capturedWorld ?? CapturePlatformerWorldQuery();
         for (int i = 1; i < _actors.Count; i++)
         {
             ActorView enemy = _actors[i];
@@ -7761,7 +8021,7 @@ public partial class Main : Control
             else if (IsFlyingEnemy(enemy))
                 UpdateFlyingEnemy(enemy, dt, i);
             else
-                UpdateGroundEnemy(enemy, dt);
+                UpdateGroundEnemy(enemy, dt, world);
 
             bool playerInRadar = IsPlayerInsideEnemyRadar(enemy);
             if (_enemyProjectilesEnabled && enemy.CanFireProjectiles && playerInRadar && _hazardArmDelaySeconds <= 0)
@@ -7777,6 +8037,145 @@ public partial class Main : Control
                 _enemyShotTimers[enemy] = timer;
             }
         }
+    }
+
+    private void UpdateEnemySpawns(double delta, PlatformerWorldQuery? capturedWorld)
+    {
+        if (_editorMode || _bossMode || _playsetMode != PlaysetMode.Platformer || !_enemyAiEnabled)
+            return;
+
+        PlatformerWorldQuery world = capturedWorld ?? CapturePlatformerWorldQuery();
+        Dictionary<string, int> activeByMarker = _spawnedEnemies
+            .Where(pair => pair.Key.Visible)
+            .GroupBy(pair => pair.Value.MarkerId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        IReadOnlyList<EnemySpawnRequest> requests = _enemySpawnScheduler.Advance(
+            delta,
+            world.SpawnRules,
+            _enemySpawnBindings,
+            activeByMarker);
+        foreach (EnemySpawnRequest request in requests)
+            SpawnEnemyFromTemplate(request);
+    }
+
+    private void SpawnEnemyFromTemplate(EnemySpawnRequest request)
+    {
+        ActorView? template = _actors.FirstOrDefault(actor =>
+            actor.EntityId == request.EnemyTemplateId
+            && !actor.IsPlayable
+            && !_spawnedEnemies.ContainsKey(actor)
+            && actor.AnimationSet is not null);
+        if (template is null)
+            return;
+
+        ActorView spawned = _spawnedEnemies.Keys.FirstOrDefault(actor => !actor.Visible) ?? CreateEnemySlot();
+        _spawnedEnemies[spawned] = new SpawnedEnemyRuntime(request.MarkerId, request.EnemyTemplateId);
+        spawned.ActorName = template.ActorName;
+        spawned.AnimationSourceId = template.AnimationSourceId;
+        spawned.AnimationSet = template.AnimationSet;
+        spawned.Model = template.Model;
+        spawned.MotionState = ActorMotionState.Idle;
+        spawned.AnimationClock = 0;
+        spawned.IsPlayable = false;
+        spawned.FacingRight = template.FacingRight;
+        spawned.NativeFacesRight = template.NativeFacesRight;
+        spawned.ManualPlacement = false;
+        spawned.CanFireProjectiles = template.CanFireProjectiles;
+        spawned.ShotToughness = template.ShotToughness;
+        spawned.RadarRangeUnits = template.RadarRangeUnits;
+        spawned.AiMode = template.AiMode;
+        spawned.TextAware = template.TextAware;
+        spawned.ProjectileCardId = template.ProjectileCardId;
+        spawned.EffectCardId = template.EffectCardId;
+        spawned.ActorTint = template.ActorTint;
+        spawned.ActorOpacity = template.ActorOpacity;
+        spawned.ShadowEnabled = template.ShadowEnabled;
+        spawned.NativeFacesRight = template.NativeFacesRight;
+        spawned.Size = template.Size;
+        spawned.CustomMinimumSize = template.Size;
+        float laneOffset = ((request.Ordinal - 1) % 3 - 1) * Mathf.Max(_textUnitPixels * 1.5f, spawned.Size.X * 0.45f);
+        Vector2 desired = request.Position
+            - new Vector2(spawned.Size.X * 0.5f, spawned.Size.Y)
+            + new Vector2(laneOffset, 0);
+        spawned.Position = ClampActorToPlayfield(desired, spawned.Size);
+        spawned.HomePosition = spawned.Position;
+        spawned.EditorMode = false;
+        spawned.AnimationPaused = false;
+        spawned.StrobeEnabled = false;
+        spawned.Visible = true;
+        spawned.TooltipText = $"Runtime spawn: {template.ActorName}";
+        _enemyHealth.Remove(spawned);
+        _defeatedEnemies.Remove(spawned);
+        _enemyVelocities.Remove(spawned);
+        _enemyPatrolDirections.Remove(spawned);
+        _enemyShotTimers.Remove(spawned);
+        spawned.QueueRedraw();
+    }
+
+    private void ResetEnemySpawnLifecycle(bool releasePoolOwnership = false)
+    {
+        bool selectedRuntimeActor = _selectedActor is not null && _spawnedEnemies.ContainsKey(_selectedActor);
+        _enemySpawnScheduler.Reset();
+        foreach (ActorView actor in _spawnedEnemies.Keys)
+        {
+            actor.Visible = false;
+            actor.Selected = false;
+            actor.AnimationClock = 0;
+            actor.MotionState = ActorMotionState.Idle;
+            actor.StrobeEnabled = false;
+            _enemyHealth.Remove(actor);
+            _defeatedEnemies.Remove(actor);
+            _enemyVelocities.Remove(actor);
+            _enemyPatrolDirections.Remove(actor);
+            _enemyShotTimers.Remove(actor);
+        }
+
+        if (releasePoolOwnership)
+            _spawnedEnemies.Clear();
+        if (selectedRuntimeActor && _editorMode && _player is not null)
+            SelectActor(_player);
+    }
+
+    private void PruneEnemySpawnBindings()
+    {
+        HashSet<string> markerIds = _playfield.GetPlacedWorldObjects()
+            .Where(worldObject => worldObject.Kind == WorldObjectKind.EnemySpawnPoint
+                || worldObject.MarkerRole == MarkerRole.EnemySpawn)
+            .Select(worldObject => worldObject.InstanceId)
+            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> templateIds = _actors
+            .Where(actor => !actor.IsPlayable && !_spawnedEnemies.ContainsKey(actor))
+            .Select(actor => actor.EntityId)
+            .ToHashSet(StringComparer.Ordinal);
+        bool removed = false;
+        foreach (string markerId in _enemySpawnBindings
+            .Where(pair => !markerIds.Contains(pair.Key) || !templateIds.Contains(pair.Value))
+            .Select(pair => pair.Key)
+            .ToArray())
+        {
+            removed |= _enemySpawnBindings.Remove(markerId);
+        }
+        if (removed)
+            _enemySpawnScheduler.Reset();
+    }
+
+    private void RestoreEnemySpawnBindings(IEnumerable<LevelEnemySpawnBinding> savedBindings)
+    {
+        HashSet<string> markerIds = _playfield.GetPlacedWorldObjects()
+            .Where(worldObject => worldObject.Kind == WorldObjectKind.EnemySpawnPoint
+                || worldObject.MarkerRole == MarkerRole.EnemySpawn)
+            .Select(worldObject => worldObject.InstanceId)
+            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> templateIds = _actors
+            .Where(actor => !actor.IsPlayable && actor.AnimationSet is not null && !_spawnedEnemies.ContainsKey(actor))
+            .Select(actor => actor.EntityId)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (LevelEnemySpawnBinding saved in savedBindings ?? [])
+        {
+            if (markerIds.Contains(saved.markerId) && templateIds.Contains(saved.enemyTemplateId))
+                _enemySpawnBindings[saved.markerId] = saved.enemyTemplateId;
+        }
+        _enemySpawnScheduler.Reset();
     }
 
     private void UpdateFlyingEnemy(ActorView enemy, float dt, int index)
@@ -7806,56 +8205,66 @@ public partial class Main : Control
         enemy.AnimationClock += dt;
     }
 
-    private void UpdateGroundEnemy(ActorView enemy, float dt)
+    private void UpdateGroundEnemy(ActorView enemy, float dt, PlatformerWorldQuery world)
     {
         float motionUnit = Mathf.Max(_textUnitPixels, 10f);
         Vector2 velocity = _enemyVelocities.TryGetValue(enemy, out Vector2 existingVelocity) ? existingVelocity : Vector2.Zero;
-        float direction = _enemyPatrolDirections.TryGetValue(enemy, out float existingDirection) && !Mathf.IsZeroApprox(existingDirection)
-            ? Mathf.Sign(existingDirection)
-            : (enemy.FacingRight ? 1f : -1f);
+        float previousDirection = _enemyPatrolDirections.TryGetValue(enemy, out float existingDirection)
+            ? existingDirection
+            : 0f;
         bool playerInRadar = IsPlayerInsideEnemyRadar(enemy);
-
-        float patrolRange = motionUnit * (enemy.AiMode == ActorAiMode.Defend ? 6f : 11f);
-        float patrolSpeed = motionUnit * (enemy.AiMode == ActorAiMode.Horde ? 7.2f : 5.2f);
-        if (enemy.AiMode == ActorAiMode.Flee && playerInRadar)
-            direction = _player.Position.X >= enemy.Position.X ? -1f : 1f;
-        else if (EnemyTracksPlayer(enemy) && playerInRadar)
-            direction = _player.Position.X >= enemy.Position.X ? 1f : -1f;
-        else if (enemy.Position.X < enemy.HomePosition.X - patrolRange)
-            direction = 1f;
-        else if (enemy.Position.X > enemy.HomePosition.X + patrolRange)
-            direction = -1f;
-
-        velocity.X = direction * patrolSpeed;
-        velocity.Y += motionUnit * 58f * _gravityScale * dt;
 
         Rect2 actorBounds = new(enemy.Position, enemy.Size);
         Vector2 slideVelocity = _playfield.GetSlideVelocity(actorBounds);
-        if (slideVelocity != Vector2.Zero)
-        {
-            velocity.X = Mathf.MoveToward(velocity.X, slideVelocity.X, Mathf.Abs(slideVelocity.X) * 5f * dt + motionUnit * 16f * dt);
-            if (slideVelocity.Y > 0)
-                velocity.Y = Mathf.MoveToward(velocity.Y, slideVelocity.Y, Mathf.Abs(slideVelocity.Y) * 3f * dt + motionUnit * 18f * dt);
-        }
-
         Vector2 conveyorVelocity = _playfield.GetConveyorVelocity(actorBounds);
-        if (conveyorVelocity != Vector2.Zero)
-        {
-            velocity += conveyorVelocity * dt;
-            if (conveyorVelocity.Y < 0)
-                velocity.Y = Mathf.Min(velocity.Y, conveyorVelocity.Y * 0.18f);
-        }
+        bool onPlacedLadder = _playfield.TryGetLadderClimbCenter(actorBounds, out float ladderCenterX);
+        bool onTextClimbSurface = enemy.TextAware && _playfield.IsTouchingTextClimbSurface(actorBounds);
+        bool onLadder = onPlacedLadder || onTextClimbSurface;
+        GroundEnemyIntentDecision decision = GroundEnemyIntentPlanner.Plan(new GroundEnemyIntentContext(
+            enemy.AiMode,
+            enemy.Position,
+            enemy.Size,
+            enemy.HomePosition,
+            _player.Position,
+            _player.Size,
+            enemy.FacingRight,
+            previousDirection,
+            playerInRadar,
+            _enemyTracksPlayer,
+            onLadder,
+            motionUnit));
+        float direction = decision.Direction;
+        float patrolSpeed = motionUnit * decision.PatrolSpeedUnits;
 
-        Vector2 next = enemy.Position + velocity * dt;
         Rect2 playBounds = _playfield.PlayBounds;
-        next.X = Mathf.Clamp(next.X, playBounds.Position.X, Mathf.Max(playBounds.Position.X, playBounds.End.X - enemy.Size.X));
-        bool grounded = ResolveEnemyVerticalCollisions(enemy, ref next, ref velocity);
-        if (grounded && enemy.TextAware && ShouldGroundEnemyReverseAtEdge(enemy, next, direction))
+        PlatformerLocomotionResult locomotion = PlatformerLocomotion.Step(
+            decision.Intent,
+            new PlatformerLocomotionContext(
+                enemy.Position,
+                velocity,
+                enemy.Size,
+                playBounds,
+                motionUnit,
+                _gravityScale,
+                Mathf.Abs(velocity.Y) < 0.01f,
+                onLadder,
+                onPlacedLadder,
+                ladderCenterX,
+                onTextClimbSurface,
+                slideVelocity,
+                conveyorVelocity,
+                enemy.FacingRight,
+                PlatformerLocomotionTuning.GroundEnemy(patrolSpeed / motionUnit)),
+            dt);
+        Vector2 next = locomotion.ProposedPosition;
+        velocity = locomotion.Velocity;
+        bool grounded = ResolveEnemyVerticalCollisions(world, enemy, ref next, ref velocity);
+        if (!locomotion.IsClimbing && grounded && enemy.TextAware && ShouldGroundEnemyReverseAtEdge(world, enemy, next, direction))
         {
             direction *= -1f;
             velocity.X = direction * patrolSpeed;
             next.X = Mathf.Clamp(enemy.Position.X + velocity.X * dt, playBounds.Position.X, Mathf.Max(playBounds.Position.X, playBounds.End.X - enemy.Size.X));
-            ResolveEnemyVerticalCollisions(enemy, ref next, ref velocity);
+            ResolveEnemyVerticalCollisions(world, enemy, ref next, ref velocity);
         }
 
         if (!_platformerSafetyFloor && next.Y > playBounds.End.Y + enemy.Size.Y)
@@ -7865,14 +8274,18 @@ public partial class Main : Control
         }
 
         enemy.Position = next;
+        // Geometry may reverse the planner's direction at an unsupported edge
+        // after locomotion proposed the frame, so facing follows final intent.
         enemy.FacingRight = direction > 0;
-        enemy.MotionState = grounded && Mathf.Abs(velocity.X) > motionUnit * 0.25f ? ActorMotionState.Run : ActorMotionState.Idle;
+        enemy.MotionState = locomotion.IsClimbing
+            ? ActorMotionState.Crawl
+            : grounded && Mathf.Abs(velocity.X) > motionUnit * 0.25f ? ActorMotionState.Run : ActorMotionState.Idle;
         enemy.AnimationClock += dt;
         _enemyVelocities[enemy] = velocity;
         _enemyPatrolDirections[enemy] = direction;
     }
 
-    private bool ShouldGroundEnemyReverseAtEdge(ActorView enemy, Vector2 next, float direction)
+    private bool ShouldGroundEnemyReverseAtEdge(PlatformerWorldQuery world, ActorView enemy, Vector2 next, float direction)
     {
         Rect2 playBounds = _playfield.PlayBounds;
         if (direction < 0 && next.X <= playBounds.Position.X + 1f)
@@ -7881,47 +8294,7 @@ public partial class Main : Control
         if (direction > 0 && next.X + enemy.Size.X >= playBounds.End.X - 1f)
             return true;
 
-        return !HasGroundSupportAhead(new Rect2(next, enemy.Size), direction);
-    }
-
-    private bool HasGroundSupportAhead(Rect2 actorBounds, float direction)
-    {
-        float motionUnit = Mathf.Max(_textUnitPixels, 10f);
-        float probeWidth = Mathf.Clamp(actorBounds.Size.X * 0.32f, 4f, motionUnit * 0.9f);
-        float lookAhead = Mathf.Clamp(motionUnit * 0.35f, 3f, actorBounds.Size.X * 0.45f);
-        float probeDepth = Mathf.Max(5f, motionUnit * 0.65f);
-        float probeX = direction >= 0
-            ? actorBounds.End.X + lookAhead - probeWidth
-            : actorBounds.Position.X - lookAhead;
-        Rect2 footProbe = new(new Vector2(probeX, actorBounds.End.Y - 2f), new Vector2(probeWidth, probeDepth));
-
-        foreach (WorldObject surface in GetLineSurfaces())
-        {
-            float centerX = footProbe.GetCenter().X;
-            if (!surface.ContainsXRange(footProbe.Position.X, footProbe.End.X, _textUnitPixels, _playfield.ElapsedSeconds))
-                continue;
-
-            float surfaceY = surface.SurfaceYAt(centerX, _textUnitPixels, _playfield.ElapsedSeconds);
-            if (surfaceY >= actorBounds.End.Y - 3f && surfaceY <= footProbe.End.Y)
-                return true;
-        }
-
-        foreach (Rect2 surface in GetSolidSurfaces())
-        {
-            if (SurfaceSupportsFootProbe(footProbe, actorBounds.End.Y, surface))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool SurfaceSupportsFootProbe(Rect2 footProbe, float actorBottom, Rect2 surface)
-    {
-        if (surface.Position.Y < actorBottom - 3f || surface.Position.Y > footProbe.End.Y)
-            return false;
-
-        float overlap = Mathf.Min(footProbe.End.X, surface.End.X) - Mathf.Max(footProbe.Position.X, surface.Position.X);
-        return overlap > 0;
+        return !world.HasGroundSupportAhead(new Rect2(next, enemy.Size), direction);
     }
 
     private void FireEnemyShot(ActorView enemy)
@@ -8022,7 +8395,8 @@ public partial class Main : Control
             + $"Role: {role}\n"
             + $"Animation: {source}\n"
             + $"Combat: {projectile}, {toughness}, {radar}\n"
-            + $"Size: {_selectedActor.Size.X:0} Ã— {_selectedActor.Size.Y:0}";
+            + $"Size: {_selectedActor.Size.X:0} Ã— {_selectedActor.Size.Y:0}\n"
+            + $"Studio draft: {(SpriteStudio.IsDirty ? "unsaved — " + SpriteStudio.DirtyReason : "clean")}";
     }
 
     private void AdjustSelectedEnemyToughness(int delta)
@@ -8143,8 +8517,7 @@ public partial class Main : Control
         if (removed > 0)
         {
             _playfield.ThrowRandomLetters(position, removed);
-            _platformerScore += removed * 5;
-            _platformerStatus = $"BLAST -{removed} LETTERS";
+            PlatformerRuntime.AwardScore(removed * 5, $"BLAST -{removed} LETTERS");
             RefreshPlatformerHud();
         }
     }
@@ -8165,54 +8538,6 @@ public partial class Main : Control
         }
 
         PushImpactEffectsToPlayfield();
-    }
-
-    private bool TryPlayerEnemyContact()
-    {
-        if (!_enemyAiEnabled || _hazardArmDelaySeconds > 0 || _contactInvulnerabilitySeconds > 0 || _deathTestSeconds > 0)
-            return false;
-
-        Rect2 playerBounds = PlayerHitBounds();
-        for (int i = 1; i < _actors.Count; i++)
-        {
-            ActorView enemy = _actors[i];
-            if (!enemy.Visible || enemy.AnimationSet is null)
-                continue;
-
-            Rect2 enemyBounds = EnemyHitBounds(enemy);
-            Rect2 overlap = playerBounds.Intersection(enemyBounds);
-            float overlapArea = overlap.Size.X * overlap.Size.Y;
-            float playerArea = playerBounds.Size.X * playerBounds.Size.Y;
-            float enemyArea = enemyBounds.Size.X * enemyBounds.Size.Y;
-            if (overlapArea > Mathf.Min(playerArea, enemyArea) * 0.12f)
-                return true;
-        }
-
-        return false;
-    }
-
-    private string PlayerContactDeathReason()
-    {
-        Rect2 playerBounds = PlayerHitBounds();
-        for (int i = 1; i < _actors.Count; i++)
-        {
-            ActorView enemy = _actors[i];
-            if (!enemy.Visible || enemy.AnimationSet is null)
-                continue;
-
-            Rect2 enemyBounds = EnemyHitBounds(enemy);
-            if (!playerBounds.Intersects(enemyBounds))
-                continue;
-
-            Rect2 overlap = playerBounds.Intersection(enemyBounds);
-            float overlapArea = overlap.Size.X * overlap.Size.Y;
-            float playerArea = playerBounds.Size.X * playerBounds.Size.Y;
-            float enemyArea = enemyBounds.Size.X * enemyBounds.Size.Y;
-            if (overlapArea > Mathf.Min(playerArea, enemyArea) * 0.12f)
-                return $"{enemy.ActorName.ToUpperInvariant()} CONTACT";
-        }
-
-        return "ENEMY CONTACT";
     }
 
     private bool TryHitEnemy(Rect2 shotBounds, out Vector2 impactPosition, out bool defeated)
@@ -8252,8 +8577,7 @@ public partial class Main : Control
             _enemyVelocities.Remove(enemy);
             _enemyPatrolDirections.Remove(enemy);
             _enemyShotTimers.Remove(enemy);
-            _platformerScore += 250;
-            _platformerStatus = $"DEFEATED {enemy.ActorName.ToUpperInvariant()}";
+            PlatformerRuntime.AwardScore(250, $"DEFEATED {enemy.ActorName.ToUpperInvariant()}");
             AddImpactEffect(impact, EffectVisualKind.LegacyEnemyDeath);
             _playfield.ThrowComicImpact(impact + new Vector2(0f, -enemy.Size.Y * 0.35f), RandomComicWord("defeat"), 1.05f);
             PlaySound("enemy-defeat");
@@ -8263,8 +8587,7 @@ public partial class Main : Control
         else
         {
             _enemyHealth[enemy] = currentHealth;
-            _platformerScore += 50;
-            _platformerStatus = $"{enemy.ActorName.ToUpperInvariant()} {currentHealth}/{enemy.ShotToughness}";
+            PlatformerRuntime.AwardScore(50, $"{enemy.ActorName.ToUpperInvariant()} {currentHealth}/{enemy.ShotToughness}");
             _playfield.ThrowComicImpact(impact, RandomComicWord("hit"), 1.15f);
             PlaySound("enemy-hit");
         }
@@ -8315,24 +8638,20 @@ public partial class Main : Control
         if (_editorMode || _playsetMode != PlaysetMode.Platformer)
             return;
 
-        if (_deathTestSeconds > 0 || _contactInvulnerabilitySeconds > 0)
+        PlatformerDamageResult damage = PlatformerRuntime.TryApplyDamage(reason, amount, _partialDamageEnabled);
+        if (damage.Outcome == PlatformerDamageOutcome.Ignored)
             return;
 
         if (_partialDamageEnabled)
-        {
-            _playerHealth = Mathf.Max(0, _playerHealth - Mathf.Max(1, amount));
-            _platformerStatus = $"{reason} -{amount}";
-            _contactInvulnerabilitySeconds = 0.55;
             _playfield.ThrowComicImpact(_player.Position + _player.Size * 0.5f, RandomComicWord("hurt"), 1.25f);
-            if (_playerHealth > 0)
-            {
-                PlaySound("player-hurt");
-                RefreshPlatformerHud();
-                return;
-            }
+        if (damage.Outcome == PlatformerDamageOutcome.Hurt)
+        {
+            PlaySound("player-hurt");
+            RefreshPlatformerHud();
+            return;
         }
 
-        LosePlayerLife(reason);
+        ReactToPlayerLifeLost(reason);
     }
 
     private void KillPlayer(string reason)
@@ -8340,25 +8659,29 @@ public partial class Main : Control
         if (_editorMode || _playsetMode != PlaysetMode.Platformer)
             return;
 
-        if (_deathTestSeconds > 0 || _contactInvulnerabilitySeconds > 0)
+        PlatformerDamageResult damage = PlatformerRuntime.TryApplyDamage(reason, 1, partialDamage: false);
+        if (damage.Outcome != PlatformerDamageOutcome.LifeLost)
             return;
 
-        LosePlayerLife(reason);
+        ReactToPlayerLifeLost(reason);
     }
 
-    private void LosePlayerLife(string reason)
+    private void ReactToPlayerLifeLost(string reason)
     {
-        _platformerLives = Mathf.Max(0, _platformerLives - 1);
-        _playerHealth = _playerMaxHealth;
-        _platformerDeaths++;
-        _platformerStatus = reason;
-        _contactInvulnerabilitySeconds = 1.0;
         ClearPlayerShots();
         ClearEnemyShots();
         _playfield.ThrowComicImpact(_player.Position + _player.Size * 0.5f, ComicWordForPlayerLoss(reason), 1.65f);
         PlaySound("player-hurt");
-        TriggerDeathAnimation();
+        StartDeathVisual();
         RefreshPlatformerHud(reason);
+    }
+
+    private void StartDeathVisual()
+    {
+        ApplyDeathStrobeSettings();
+        _playerVelocity = Vector2.Zero;
+        _player.MotionState = ActorMotionState.Death;
+        _player.AnimationClock = 0;
     }
 
     private string RandomComicWord(string kind)
@@ -8382,12 +8705,12 @@ public partial class Main : Control
 
     private Rect2 PlayerHitBounds()
     {
-        return new Rect2(_player.Position, _player.Size).Grow(-Mathf.Min(_player.Size.X, _player.Size.Y) * 0.18f);
+        return PlatformerWorldQuery.InsetActorBounds(_player.Position, _player.Size);
     }
 
     private static Rect2 EnemyHitBounds(ActorView enemy)
     {
-        return new Rect2(enemy.Position, enemy.Size).Grow(-Mathf.Min(enemy.Size.X, enemy.Size.Y) * 0.18f);
+        return PlatformerWorldQuery.InsetActorBounds(enemy.Position, enemy.Size);
     }
 
     private void QueueProjectileOcrTarget(PlayerShot shot)
@@ -8483,25 +8806,34 @@ public partial class Main : Control
 
     private void RefreshPlatformerHud(string? status = null)
     {
-        if (_platformerHudText is null)
+        if (_platformerHud is null)
             return;
 
         if (!string.IsNullOrWhiteSpace(status))
             _platformerStatus = status;
 
-        _platformerHud.Visible = !_launchScreenActive && _playsetMode == PlaysetMode.Platformer;
+        PlatformerProgressState progress = PlatformerRuntime.Snapshot().Progress;
         int visibleEnemies = _actors.Skip(1).Count(actor => actor.Visible && actor.AnimationSet is not null);
-        _platformerHudText.Text =
-            $"SCORE  {_platformerScore}\n"
-            + $"LIVES  {_platformerLives}   HP {_playerHealth}/{_playerMaxHealth}   DEATHS {_platformerDeaths}\n"
-            + $"ENEMY  {visibleEnemies}   SHOTS {_enemyShots.Count}   RNG {_enemyShotRangeUnits:0}\n"
-            + _platformerStatus;
+        _platformerHud.ApplyTelemetry(new PlatformerHudTelemetry(
+            progress.Score,
+            progress.Lives,
+            progress.Health,
+            progress.MaxHealth,
+            progress.Deaths,
+            visibleEnemies,
+            _enemyShots.Count,
+            _enemyShotRangeUnits,
+            progress.Status,
+            !_launchScreenActive && _playsetMode == PlaysetMode.Platformer));
     }
 
-    private void UpdatePlayerAnimation(float inputX, bool crawlingText)
+    private void UpdatePlayerAnimation(float inputX, bool climbing)
     {
-        if (crawlingText)
+        if (climbing)
         {
+            // Crawl is the current runtime slot for imported Climb sequences.
+            // A dedicated directional Climb state can replace this compatibility
+            // mapping when the animation schema is expanded.
             _player.MotionState = ActorMotionState.Crawl;
             return;
         }
@@ -8525,99 +8857,30 @@ public partial class Main : Control
         float motionThreshold() => Mathf.Max(_textUnitPixels, 6f);
     }
 
-    private void ResolveVerticalCollisions(ref Vector2 next)
+    private void ResolveVerticalCollisions(PlatformerWorldQuery world, ref Vector2 next)
     {
-        _playerOnGround = false;
-        Rect2 nextBounds = new(next, _player.Size);
-        float previousBottom = _playerPosition.Y + _player.Size.Y;
-
-        foreach (WorldObject surface in GetLineSurfaces())
-        {
-            float centerX = next.X + _player.Size.X * 0.5f;
-            float surfaceY = surface.SurfaceYAt(centerX, _textUnitPixels, _playfield.ElapsedSeconds);
-            if (_playerVelocity.Y >= 0
-                && previousBottom <= surfaceY + _textUnitPixels * 0.4f
-                && nextBounds.End.Y >= surfaceY
-                && surface.ContainsXRange(nextBounds.Position.X, nextBounds.End.X, _textUnitPixels, _playfield.ElapsedSeconds)
-                && HasEnoughLandingSupport(nextBounds, surface.Bounds(_textUnitPixels, _playfield.ElapsedSeconds)))
-            {
-                next.Y = surfaceY - _player.Size.Y;
-                _playerVelocity.Y = 0;
-                _playerOnGround = true;
-                nextBounds = new Rect2(next, _player.Size);
-            }
-        }
-
-        if (!_playerOnGround)
-        {
-            foreach (Rect2 surface in GetSolidSurfaces())
-            {
-                if (_playerVelocity.Y >= 0
-                    && previousBottom <= surface.Position.Y + 2f
-                    && nextBounds.End.Y >= surface.Position.Y
-                    && nextBounds.Position.X < surface.End.X
-                    && nextBounds.End.X > surface.Position.X
-                    && HasEnoughLandingSupport(nextBounds, surface))
-                {
-                    next.Y = surface.Position.Y - _player.Size.Y;
-                    _playerVelocity.Y = 0;
-                    _playerOnGround = true;
-                    nextBounds = new Rect2(next, _player.Size);
-                }
-            }
-        }
-
-        float ceiling = _playfield.PlayBounds.Position.Y;
-        if (next.Y < ceiling)
-        {
-            next.Y = ceiling;
-            _playerVelocity.Y = 0;
-        }
+        PlatformerVerticalMotion resolved = world.ResolveVertical(
+            _playerPosition,
+            next,
+            _playerVelocity,
+            _player.Size,
+            clampToTop: true);
+        next = resolved.Position;
+        _playerVelocity = resolved.Velocity;
+        _playerOnGround = resolved.Grounded;
     }
 
-    private bool ResolveEnemyVerticalCollisions(ActorView enemy, ref Vector2 next, ref Vector2 velocity)
+    private static bool ResolveEnemyVerticalCollisions(PlatformerWorldQuery world, ActorView enemy, ref Vector2 next, ref Vector2 velocity)
     {
-        bool grounded = false;
-        Rect2 nextBounds = new(next, enemy.Size);
-        float previousBottom = enemy.Position.Y + enemy.Size.Y;
-
-        foreach (WorldObject surface in GetLineSurfaces())
-        {
-            float centerX = next.X + enemy.Size.X * 0.5f;
-            float surfaceY = surface.SurfaceYAt(centerX, _textUnitPixels, _playfield.ElapsedSeconds);
-            if (velocity.Y >= 0
-                && previousBottom <= surfaceY + _textUnitPixels * 0.4f
-                && nextBounds.End.Y >= surfaceY
-                && surface.ContainsXRange(nextBounds.Position.X, nextBounds.End.X, _textUnitPixels, _playfield.ElapsedSeconds)
-                && HasEnoughLandingSupport(nextBounds, surface.Bounds(_textUnitPixels, _playfield.ElapsedSeconds)))
-            {
-                next.Y = surfaceY - enemy.Size.Y;
-                velocity.Y = 0;
-                grounded = true;
-                nextBounds = new Rect2(next, enemy.Size);
-            }
-        }
-
-        if (!grounded)
-        {
-            foreach (Rect2 surface in GetSolidSurfaces())
-            {
-                if (velocity.Y >= 0
-                    && previousBottom <= surface.Position.Y + 2f
-                    && nextBounds.End.Y >= surface.Position.Y
-                    && nextBounds.Position.X < surface.End.X
-                    && nextBounds.End.X > surface.Position.X
-                    && HasEnoughLandingSupport(nextBounds, surface))
-                {
-                    next.Y = surface.Position.Y - enemy.Size.Y;
-                    velocity.Y = 0;
-                    grounded = true;
-                    nextBounds = new Rect2(next, enemy.Size);
-                }
-            }
-        }
-
-        return grounded;
+        PlatformerVerticalMotion resolved = world.ResolveVertical(
+            enemy.Position,
+            next,
+            velocity,
+            enemy.Size,
+            clampToTop: false);
+        next = resolved.Position;
+        velocity = resolved.Velocity;
+        return resolved.Grounded;
     }
 
     private static bool IsFlyingEnemy(ActorView enemy)
@@ -8634,22 +8897,36 @@ public partial class Main : Control
 
     private bool EnemyTracksPlayer(ActorView enemy)
     {
-        return enemy.AiMode switch
-        {
-            ActorAiMode.TrackPlayer or ActorAiMode.Defend or ActorAiMode.Horde or ActorAiMode.Flying or ActorAiMode.Stationary => true,
-            ActorAiMode.Patrol or ActorAiMode.Flee => false,
-            _ => _enemyTracksPlayer
-        };
+        return GroundEnemyIntentPlanner.TracksPlayer(enemy.AiMode, _enemyTracksPlayer);
     }
 
-    private bool HasEnoughLandingSupport(Rect2 actorBounds, Rect2 surface)
+    private PlatformerWorldQuery CapturePlatformerWorldQuery()
     {
-        float overlap = Mathf.Min(actorBounds.End.X, surface.End.X) - Mathf.Max(actorBounds.Position.X, surface.Position.X);
-        if (overlap <= 0)
-            return false;
+        WorldObject[] placed = _playfield.GetPlacedWorldObjects();
+        WorldObject? start = placed.LastOrDefault(worldObject =>
+            worldObject.MarkerRole == MarkerRole.Start || worldObject.Kind == WorldObjectKind.StartPoint);
+        PlatformerActorCollider[] hostiles = _actors
+            .Skip(1)
+            .Where(actor => actor.Visible && actor.AnimationSet is not null)
+            .Select(actor => new PlatformerActorCollider(actor.EntityId, actor.ActorName, EnemyHitBounds(actor)))
+            .ToArray();
+        PlatformerSpawnRule[] spawns = placed
+            .Where(worldObject => worldObject.MarkerRole == MarkerRole.EnemySpawn
+                || worldObject.Kind == WorldObjectKind.EnemySpawnPoint)
+            .Select(PlatformerSpawnRule.FromWorldObject)
+            .ToArray();
 
-        float required = Mathf.Clamp(_minLandingSupportRatio, 0.05f, 1f) * actorBounds.Size.X;
-        return overlap >= required;
+        return new PlatformerWorldQuery(
+            _playfield.PlayBounds,
+            _textUnitPixels,
+            _playfield.ElapsedSeconds,
+            _minLandingSupportRatio,
+            GetSolidSurfaces(),
+            GetLineSurfaces(),
+            hostiles,
+            _playfield.GetGoalBounds(),
+            start?.Center,
+            spawns);
     }
 
     private IEnumerable<Rect2> GetSolidSurfaces()
@@ -8820,6 +9097,11 @@ public partial class Main : Control
         _gravitySlider.Value = _gravityScale;
         if (selected is null)
         {
+            _bindEnemySpawnButton.Visible = false;
+            _clearEnemySpawnButton.Visible = false;
+            _speedAttributeLabel.Text = "Speed / force";
+            _thicknessAttributeLabel.Text = "Thickness / collision pad";
+            _rangeAttributeLabel.Text = "Range of motion";
             _speedSlider.Editable = false;
             _thicknessSlider.Editable = false;
             _rangeSlider.Editable = false;
@@ -8852,6 +9134,26 @@ public partial class Main : Control
         }
 
         bool isEnemySpawn = selected.Kind == WorldObjectKind.EnemySpawnPoint;
+        _speedAttributeLabel.Text = isEnemySpawn ? "Spawn interval (seconds)" : "Speed / force";
+        _thicknessAttributeLabel.Text = isEnemySpawn ? "Burst count" : "Thickness / collision pad";
+        _rangeAttributeLabel.Text = isEnemySpawn ? "Maximum active copies" : "Range of motion";
+        _bindEnemySpawnButton.Visible = isEnemySpawn;
+        _clearEnemySpawnButton.Visible = isEnemySpawn;
+        _enemySpawnBindings.TryGetValue(selected.InstanceId, out string? boundTemplateId);
+        ActorView? boundTemplate = string.IsNullOrWhiteSpace(boundTemplateId)
+            ? null
+            : _actors.FirstOrDefault(actor => actor.EntityId == boundTemplateId && !actor.IsPlayable);
+        bool canBindSelected = isEnemySpawn
+            && _selectedActor is not null
+            && !_selectedActor.IsPlayable
+            && !_spawnedEnemies.ContainsKey(_selectedActor);
+        _bindEnemySpawnButton.Disabled = !canBindSelected;
+        _bindEnemySpawnButton.Text = boundTemplate is not null
+            ? $"Bound: {boundTemplate.ActorName}"
+            : canBindSelected
+                ? $"Bind {_selectedActor?.ActorName ?? "Selected Enemy"}"
+                : "Bind Selected Enemy";
+        _clearEnemySpawnButton.Disabled = boundTemplate is null;
         _speedSlider.Editable = true;
         _speedSlider.MinValue = isEnemySpawn ? 1 : -180;
         _speedSlider.MaxValue = isEnemySpawn ? 10 : 180;
@@ -8881,7 +9183,8 @@ public partial class Main : Control
                 + $"Opacity: {selected.Opacity * 100f:0}%\n"
                 + $"Color: {(selected.UseCustomTint ? "custom" : "default")}\n"
                 + "Editor-only: visible while building, hidden during play.\n"
-                + "Next pass: bind enemy type/graphic, spawn speed, and AI preset. Counts stay small; 10 is the hard ceiling."
+                + $"Enemy Card: {(boundTemplate?.ActorName ?? "unbound (inert)")}\n"
+                + "Select an enemy, then return to this Spawn Point and bind it. Runtime copies are pooled; counts stay small and 10 is the hard ceiling."
             : $"{selected.Kind}\n"
                 + $"Speed/force: {selected.SpeedUnits:0.0}\n"
                 + $"Thickness: {selected.ThicknessUnits:0.0}\n"
@@ -8892,6 +9195,39 @@ public partial class Main : Control
                 + (selected.IsEditorOnly ? "Editor-only: visible while building, hidden during play.\n" : "")
                 + "A/B endpoints rotate and scale line tools. Rotate nudges most selected objects around their center. Ladders stay vertical and use thickness as climb width.";
         _updatingAttributeControls = false;
+    }
+
+    private void BindSelectedEnemyToSpawn()
+    {
+        WorldObject? marker = _playfield.GetSelectedWorldObject();
+        if (marker is null || marker.Kind != WorldObjectKind.EnemySpawnPoint)
+            return;
+        if (_selectedActor is null || _selectedActor.IsPlayable || _spawnedEnemies.ContainsKey(_selectedActor))
+        {
+            _inspectorText.Text = "Select an authored enemy Card first, then select the Enemy Spawn Point and press Bind.";
+            return;
+        }
+
+        _enemySpawnBindings[marker.InstanceId] = _selectedActor.EntityId;
+        _enemySpawnScheduler.Reset();
+        MarkSessionDirty($"{marker.Kind} bound to {_selectedActor.ActorName}");
+        UpdateAttributeControls(marker);
+        _inspectorText.Text = $"Enemy Spawn Point bound to {_selectedActor.ActorName}.\n\n"
+            + "Speed is the interval in seconds; Thickness is burst count; Range is maximum active. The marker remains editor-only.";
+    }
+
+    private void ClearSelectedEnemySpawnBinding()
+    {
+        WorldObject? marker = _playfield.GetSelectedWorldObject();
+        if (marker is null || marker.Kind != WorldObjectKind.EnemySpawnPoint)
+            return;
+        if (!_enemySpawnBindings.Remove(marker.InstanceId))
+            return;
+
+        _enemySpawnScheduler.Reset();
+        MarkSessionDirty("Enemy Spawn Point binding cleared");
+        UpdateAttributeControls(marker);
+        _inspectorText.Text = "Enemy Spawn Point is unbound and inert.";
     }
 
     private static void EnsureInputActions()
@@ -9440,8 +9776,13 @@ public partial class Main : Control
         string trimmed = value.Trim();
         if (string.IsNullOrWhiteSpace(trimmed) || trimmed == _selectedActor.ActorName)
             return;
-        RenameSelectedCharacter(trimmed);
-        MarkSessionDirty($"Renamed actor to {trimmed}");
+        ActorView actor = _selectedActor;
+        string before = actor.ActorName;
+        _session.Execute(new ValueChangeCommand<string>(
+            $"Renamed actor to {trimmed}",
+            before,
+            trimmed,
+            name => ApplyActorName(actor, name)));
         RefreshActorInspector();
     }
 
@@ -9689,41 +10030,6 @@ public partial class Main : Control
         public string payload { get; set; } = "";
     }
 
-    private sealed class DackLevelManifest
-    {
-        public string format { get; set; } = "dacklevel";
-        public int version { get; set; } = 1;
-        public string name { get; set; } = "";
-        public string sourceMode { get; set; } = "";
-        public bool editorMode { get; set; } = true;
-        public string playsetMode { get; set; } = "";
-        public string platformerMode { get; set; } = "";
-        public bool safetyFloor { get; set; }
-        public bool textTerrainEnabled { get; set; }
-        public bool textDestructionEnabled { get; set; }
-        public bool gunEnabled { get; set; }
-        public bool enemyAiEnabled { get; set; } = true;
-        public bool enemyTracksPlayer { get; set; } = true;
-        public bool enemyProjectilesEnabled { get; set; } = true;
-        public bool partialDamageEnabled { get; set; } = true;
-        public float enemyShotRangeUnits { get; set; } = 34f;
-        public int playerMaxHealth { get; set; } = 3;
-        public int playerHealth { get; set; } = 3;
-        public int enemyShotDamage { get; set; } = 1;
-        public int playerShotPower { get; set; } = 1;
-        public bool explosionsDamageText { get; set; } = true;
-        public bool onomatopoeiaEnabled { get; set; } = true;
-        public int platformerScore { get; set; }
-        public int platformerLives { get; set; } = 3;
-        public int platformerDeaths { get; set; }
-        public float hudX { get; set; } = 18f;
-        public float hudY { get; set; } = 78f;
-        public float actorSizeMultiplier { get; set; }
-        public float textUnitPixels { get; set; }
-        public List<LevelWorldObject> worldObjects { get; set; } = [];
-        public List<LevelActor> actors { get; set; } = [];
-    }
-
     private sealed class DackSnapshotManifest
     {
         public string format { get; set; } = "dacksnapshot";
@@ -9736,148 +10042,6 @@ public partial class Main : Control
         public string snapshotId { get; set; } = "";
         public string analysisRevisionId { get; set; } = "";
         public string analysisAlgorithmVersion { get; set; } = "";
-    }
-
-    private sealed class LevelWorldObject
-    {
-        public string kind { get; set; } = "";
-        public string markerRole { get; set; } = "";
-        public float startX { get; set; }
-        public float startY { get; set; }
-        public float endX { get; set; }
-        public float endY { get; set; }
-        public float thicknessUnits { get; set; }
-        public float speedUnits { get; set; }
-        public float phase { get; set; }
-        public float rangeUnits { get; set; }
-        public bool visibleInPlay { get; set; }
-        public bool useCustomTint { get; set; }
-        public string tint { get; set; } = "";
-        public float opacity { get; set; }
-
-        public static LevelWorldObject FromWorldObject(WorldObject worldObject)
-        {
-            return new LevelWorldObject
-            {
-                kind = worldObject.Kind.ToString(),
-                markerRole = worldObject.MarkerRole.ToString(),
-                startX = worldObject.Start.X,
-                startY = worldObject.Start.Y,
-                endX = worldObject.End.X,
-                endY = worldObject.End.Y,
-                thicknessUnits = worldObject.ThicknessUnits,
-                speedUnits = worldObject.SpeedUnits,
-                phase = worldObject.Phase,
-                rangeUnits = worldObject.RangeUnits,
-                visibleInPlay = worldObject.VisibleInPlay,
-                useCustomTint = worldObject.UseCustomTint,
-                tint = worldObject.Tint.ToHtml(false),
-                opacity = worldObject.Opacity
-            };
-        }
-
-        public WorldObject ToWorldObject()
-        {
-            WorldObjectKind parsedKind = Enum.TryParse(kind, out WorldObjectKind worldObjectKind)
-                ? worldObjectKind
-                : WorldObjectKind.Platform;
-            MarkerRole parsedRole = Enum.TryParse(markerRole, out MarkerRole role)
-                ? role
-                : MarkerRole.None;
-            Color parsedTint = string.IsNullOrWhiteSpace(tint) ? default : new Color("#" + tint);
-
-            return new WorldObject(
-                parsedKind,
-                new Vector2(startX, startY),
-                new Vector2(endX, endY),
-                thicknessUnits,
-                speedUnits,
-                phase,
-                rangeUnits,
-                parsedRole,
-                visibleInPlay,
-                useCustomTint,
-                parsedTint,
-                opacity
-            );
-        }
-    }
-
-    private sealed class LevelActor
-    {
-        public int index { get; set; }
-        public string name { get; set; } = "";
-        public string animationSourceId { get; set; } = "";
-        public string animationSource { get; set; } = "";
-        public string motionState { get; set; } = "";
-        public bool visible { get; set; }
-        public bool playable { get; set; }
-        public bool facingRight { get; set; }
-        public bool manualPlacement { get; set; }
-        public int shotToughness { get; set; } = 1;
-        public float radarRangeUnits { get; set; } = 28f;
-        public string aiMode { get; set; } = "Default";
-        public bool textAware { get; set; } = true;
-        public bool? canFireProjectiles { get; set; }
-        public string projectileCardId { get; set; } = "";
-        public string effectCardId { get; set; } = "";
-        public string tint { get; set; } = "ffffff";
-        public float opacity { get; set; } = 1f;
-        public bool shadowEnabled { get; set; } = true;
-        public string ambientTarget { get; set; } = "Observe";
-        public float laserOffsetDistance { get; set; } = 140f;
-        public float laserOffsetAngleDegrees { get; set; } = -25f;
-        public bool bashText { get; set; }
-        public bool wanderWhenIdle { get; set; } = true;
-        public bool napWhenIdle { get; set; } = true;
-        public float x { get; set; }
-        public float y { get; set; }
-        public float width { get; set; }
-        public float height { get; set; }
-
-        public static LevelActor FromActor(ActorView actor, int index)
-        {
-            return new LevelActor
-            {
-                index = index,
-                name = actor.ActorName,
-                animationSourceId = GuessAnimationSource(actor),
-                animationSource = GuessAnimationSource(actor),
-                motionState = actor.MotionState.ToString(),
-                visible = actor.Visible,
-                playable = actor.IsPlayable,
-                facingRight = actor.FacingRight,
-                manualPlacement = actor.ManualPlacement,
-                shotToughness = actor.ShotToughness,
-                radarRangeUnits = actor.RadarRangeUnits,
-                aiMode = actor.AiMode.ToString(),
-                textAware = actor.TextAware,
-                canFireProjectiles = actor.CanFireProjectiles,
-                projectileCardId = actor.ProjectileCardId,
-                effectCardId = actor.EffectCardId,
-                tint = actor.ActorTint.ToHtml(false),
-                opacity = actor.ActorOpacity,
-                shadowEnabled = actor.ShadowEnabled,
-                ambientTarget = actor.AmbientTarget.ToString(),
-                laserOffsetDistance = actor.LaserOffsetDistance,
-                laserOffsetAngleDegrees = actor.LaserOffsetAngleDegrees,
-                bashText = actor.BashText,
-                wanderWhenIdle = actor.WanderWhenIdle,
-                napWhenIdle = actor.NapWhenIdle,
-                x = actor.Position.X,
-                y = actor.Position.Y,
-                width = actor.Size.X,
-                height = actor.Size.Y
-            };
-        }
-
-        private static string GuessAnimationSource(ActorView actor)
-        {
-            if (!string.IsNullOrWhiteSpace(actor.AnimationSourceId))
-                return actor.AnimationSourceId;
-
-            return GuessAnimationSourceId(actor.ActorName, actor.IsPlayable);
-        }
     }
 
     private sealed class LegacyBundleManifest

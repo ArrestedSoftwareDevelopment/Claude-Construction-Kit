@@ -31,6 +31,10 @@ public partial class DesktopOverlaySurface : Control
     private bool _catGrounded = true;
     private bool _catClimbing;
     private float _catClimbDestinationY;
+    private TextSurfaceRoutePlanner? _routePlanner;
+    private TextSurfaceRouteStep? _routeStep;
+    private Vector2 _routeGoal;
+    private float _routeReplanSeconds;
 
     public string TextMapStatus { get; private set; } = "Desktop floor only";
 
@@ -248,11 +252,17 @@ public partial class DesktopOverlaySurface : Control
             return;
         }
 
+        Vector2 movementTarget = ResolveRoutedTarget(delta, target, targetAvailable);
+
         const float stopDistance = 54f;
+        catCenter = _cat.Position.X + _cat.Size.X * 0.5f;
+        deltaX = movementTarget.X - catCenter;
+        if (Mathf.Abs(deltaX) > 3f)
+            _cat.FacingRight = deltaX > 0f;
         if (Mathf.Abs(deltaX) <= stopDistance)
         {
             _cat.MotionState = ActorMotionState.Idle;
-            UpdateTextLocomotion(delta, target, targetAvailable, deltaX);
+            UpdateTextLocomotion(delta, movementTarget, targetAvailable, deltaX);
             return;
         }
 
@@ -262,7 +272,33 @@ public partial class DesktopOverlaySurface : Control
         float maximumX = _usableLocalTopLeft.X + _usableLocalSize.X - _cat.Size.X;
         _cat.Position = new Vector2(Mathf.Clamp(desiredX, minimumX, maximumX), _cat.Position.Y);
         _cat.MotionState = ActorMotionState.Run;
-        UpdateTextLocomotion(delta, target, targetAvailable, deltaX);
+        UpdateTextLocomotion(delta, movementTarget, targetAvailable, deltaX);
+    }
+
+    private Vector2 ResolveRoutedTarget(float delta, Vector2 target, bool targetAvailable)
+    {
+        _routeReplanSeconds -= delta;
+        if (!targetAvailable || !_cat.TextAware || _routePlanner is null || _textSurfaces.Length == 0)
+        {
+            _routeStep = null;
+            return target;
+        }
+
+        Vector2 feet = new(_cat.Position.X + _cat.Size.X * 0.5f, _cat.Position.Y + _cat.Size.Y);
+        bool targetMoved = _routeGoal.DistanceTo(target) > 72f;
+        bool stepReached = _routeStep is { } current
+            && Mathf.Abs(feet.Y - current.DestinationSurface.Position.Y) <= 14f
+            && HorizontalDistance(current.DestinationSurface, feet.X) <= 8f;
+        if (_routeReplanSeconds <= 0f || targetMoved || stepReached)
+        {
+            _routeGoal = target;
+            _routeReplanSeconds = 0.18f;
+            _routeStep = _routePlanner.TryPlan(feet, target, _cat.Size.X * 0.5f, out TextSurfaceRouteStep planned)
+                ? planned
+                : null;
+        }
+
+        return _routeStep?.Waypoint ?? target;
     }
 
     private void RebuildTextSurfaces()
@@ -270,6 +306,8 @@ public partial class DesktopOverlaySurface : Control
         if (_sourceTextMap is null || Size.X <= 0f || Size.Y <= 0f)
         {
             _textSurfaces = [];
+            _routePlanner = null;
+            _routeStep = null;
             return;
         }
 
@@ -288,6 +326,11 @@ public partial class DesktopOverlaySurface : Control
             .OrderBy(surface => surface.Position.Y)
             .ThenBy(surface => surface.Position.X)
             .ToArray();
+        float floorY = _usableLocalTopLeft.Y + _usableLocalSize.Y - 14f;
+        Rect2 desktopFloor = new(_usableLocalTopLeft.X, floorY, _usableLocalSize.X, 4f);
+        _routePlanner = new TextSurfaceRoutePlanner(_textSurfaces, desktopFloor);
+        _routeStep = null;
+        _routeReplanSeconds = 0f;
     }
 
     private void UpdateTextLocomotion(float delta, Vector2 target, bool targetAvailable, float horizontalDelta)

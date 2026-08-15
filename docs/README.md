@@ -82,6 +82,7 @@ Every substantial future documentation pass should use these labels consistently
 | [`DACK-Object-Attribute-Model.md`](DACK-Object-Attribute-Model.md) | Shared object vocabulary | Cards, common attributes, actor/enemy/toolkit extensions |
 | [`DACK-Actor-Control-and-Perception-Architecture.md`](DACK-Actor-Control-and-Perception-Architecture.md) | Actor simulation boundary | Intent/controllers, reusable Motors, Capabilities, Gameplay Map, FOV/perception, stealth and deterministic updates |
 | [`DACK-Construction-Kit-Inspiration.md`](DACK-Construction-Kit-Inspiration.md) | Reference analysis and design guardrails | SEUCK/ACS lessons, document-native mechanics, definitions vs placed instances |
+| [`DACK-Known-Issues.md`](DACK-Known-Issues.md) | Reproducible RAD defects | Observable behavior, expected results, subsystem, and status |
 
 ## Toolkit and Concept Notes
 
@@ -105,6 +106,8 @@ These documents are design inventories. They help identify shared mechanics and 
 | [`adr/ADR-0013-tile-backed-native-pixel-clone-rendering.md`](adr/ADR-0013-tile-backed-native-pixel-clone-rendering.md) | Bound mutation/upload/memory cost with a tile-backed 1:1 clone renderer |
 | [`adr/ADR-0014-card-definition-instance-and-dependency-contract.md`](adr/ADR-0014-card-definition-instance-and-dependency-contract.md) | Separate immutable/project definitions from placed overrides and make nested Card resolution deterministic |
 | [`adr/ADR-0015-simulation-clock-and-physics-authority.md`](adr/ADR-0015-simulation-clock-and-physics-authority.md) | Advance one world on one bounded fixed clock and use Godot-first physics with a measured Pinball rate |
+| [`adr/ADR-0016-live-overlay-and-semantic-liveness-separation.md`](adr/ADR-0016-live-overlay-and-semantic-liveness-separation.md) | Keep transparent presentation continuously live while semantic understanding changes through explicit clone-safe refresh transactions |
+| [`adr/ADR-0017-ui-surface-boundaries-and-state-ownership.md`](adr/ADR-0017-ui-surface-boundaries-and-state-ownership.md) | Separate Cockpit, Studio, sprite pad, quick strip, HUDs, Inspector, and safety surfaces with typed commands, authoritative state owners, and undo boundaries |
 
 ## Documentation Maintenance Rules
 

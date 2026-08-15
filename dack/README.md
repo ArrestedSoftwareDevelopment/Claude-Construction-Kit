@@ -2,7 +2,7 @@
 
 DACK turns a safe clone of an ordinary Windows screen or document into a construction-kit playfield. This Godot/.NET project is the active proof and stabilization workspace.
 
-**Prototype baseline:** July 2026. Platformer, Brickbat, Pinball, Overhead, the Cockpit, actor/object shelves, animation editing, OCR-assisted word effects, combat, sound, direct handles, and RAD level save/load are present at proof depth. The next engineering milestone is consolidation and optimization, not a larger pile of one-off controls.
+**Prototype baseline:** August 2026. Platformer, Brickbat, Pinball, Overhead, the eight-workspace Editor shell, actor/world outliners, actor/object shelves, animation editing, OCR-assisted word effects, live desktop semantics, combat, sound, direct handles, and RAD level save/load are present at proof depth. The next engineering milestone is completing session/command extraction and optimization, not a larger pile of one-off controls.
 
 ## Documentation
 
@@ -63,6 +63,8 @@ If neither exists, procedural fallback terrain is used.
 | Action | Current RAD control |
 | --- | --- |
 | Open/close ordinary Cockpit or return from Sprite Studio | **Esc** |
+| Enter Play mode directly | **P** |
+| Enter Edit mode directly | **E** |
 | Toggle Build/Play and back without changing the active playset | **F6** |
 | Freeze/resume the running simulation | **F7** |
 | Toggle the thin RAD quick strip | **F1** |
@@ -82,6 +84,14 @@ The interaction banner also reports the frozen text-map binding. **Use frozen te
 `Ctrl+Alt+R` performs one explicit monitor-0 refresh. DACK hides its overlay for two frames, captures the real monitor once, creates and analyzes a separate immutable candidate, then shows a summary of detected words, lines, paragraphs, and visual/UI regions. **Apply New Snapshot** atomically replaces the active working Snapshot and rebinds the cat; **Keep Current**, timeout, Boss, or leaving the overlay discards the candidate. Continuous capture remains off. Accepted PNG history is written under the git-ignored `dack/snapshots/` directory and is never added to the repository automatically.
 
 At cold launch, DACK shows only a translucent logo and the `Ctrl+Alt+B` show/hide hint. Press **Esc** or **F1** to reveal the ordinary workspace.
+
+The Editor now has eight stable task tabs: **Overview, Player, Actors, World,
+Logic, Effects, Assets, Understand**. The family/preset pull-down filters what
+each workspace contributes for Platformer, Brickbat, Pinball, or Overhead; it no
+longer replaces the top-level navigation. The Inspector remains docked beside
+every workspace. Actors and placed World objects have outliners for selecting
+overlapping or invisible instances by stable ID. Sprite Studio is presented
+inside Assets and continues to share the current session and selection.
 
 ## Play Controls
 
@@ -198,7 +208,7 @@ not the normal test mode because it changes scheduling behavior.
 7. Switch to Platformer and confirm Brickbat-created gaps remain until an explicit restore.
 8. In Pinball, charge/release the plunger, operate both flippers, and confirm the ball plows through letters.
 9. Select several actors in Sprite Studio, including Knight; confirm Knight exposes 96 nonblank frames and named Idle/Run/Jump-Fall/Roll/Attack/Shield/Death ranges, then preview/edit labels, save/load an animation manifest, and confirm no blank/extra/wrapped frames appear.
-10. Open Cockpit → Sounds; filter by family, sample cards, use Next Variant to hear the three-source families, and confirm the visible event list matches the selected card. Confirm the Builder's Sounds slot opens the same page without changing the selected actor or playset.
+10. Open Editor → Effects → Sound Cards; filter by family, sample cards, use Next Variant to hear the three-source families, and confirm the visible event list matches the selected card. Confirm an actor sound slot opens Effects without changing the selected actor or playset.
 11. In play, verify jump/fire/hurt/defeat, Brickbat text/word/laser/drain, and Pinball launch/flipper/bumper/rollover/plow/drain produce varied but coherent cues. Temporarily remove one imported card only in a disposable test copy and confirm its legacy fallback still plays.
 12. Close the Cockpit during an audition and trigger the Boss Key during another; verify audition/game audio stops and input is released.
 13. From Brickbat, Pinball, Platformer, and Overhead, press F6 into Build and F6 back into Play; verify the selected playset, clone mutations, placed objects, and run state do not change merely because the mode changed.

@@ -1,0 +1,31 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/BossOverlayView.cs" id="1_boss"]
+
+[node name="BossOverlay" type="ColorRect"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.968627, 0.968627, 0.968627, 1)
+script = ExtResource("1_boss")
+
+[node name="Document" type="VBoxContainer" parent="."]
+offset_left = 90.0
+offset_top = 64.0
+offset_right = 990.0
+offset_bottom = 584.0
+
+[node name="AppTitle" type="Label" parent="Document"]
+theme_override_colors/font_color = Color(0.145098, 0.192157, 0.235294, 1)
+theme_override_font_sizes/font_size = 24
+text = "Quarterly Planning Notes"
+
+[node name="DocumentCopy" type="Label" parent="Document"]
+theme_override_colors/font_color = Color(0.282353, 0.337255, 0.392157, 1)
+theme_override_font_sizes/font_size = 16
+text = "\nQ3 priorities\n\n• Review staffing plan and delivery milestones\n• Reconcile the operating forecast\n• Prepare notes for Monday's status meeting\n\nDraft workspace — press Ctrl+Alt+B to return."
+autowrap_mode = 2

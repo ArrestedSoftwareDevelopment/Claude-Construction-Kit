@@ -14,15 +14,11 @@ public partial class BrickbatOverlay : Control
     private readonly List<Vector2> _ballVelocities = [];
     private readonly PsychedelicEffects _effects = new();
     private readonly List<string> _recentDestroyedWords = [];
+    private BrickbatHudView _hud = null!;
     private Rect2 _paddle;
     private Rect2 _laserBeam;
-    private Rect2 _lastHudRect;
-    private Vector2? _manualHudPosition;
-    private Vector2 _hudDragOffset;
     private bool _initialized;
     private bool _roundEnded;
-    private bool _hudDragging;
-    private bool _hudEditable;
     private int _score;
     private int _hits;
     private int _bonusEvery = 18;
@@ -36,13 +32,22 @@ public partial class BrickbatOverlay : Control
     private int _destructionSequence;
     private DateTime _roundStartedUtc;
     private readonly RandomNumberGenerator _random = new();
+    private TextCollisionMode _textCollisionMode = TextCollisionMode.Bounce;
 
     public PlayfieldSurface Playfield { get; set; } = null!;
     public IReadOnlyList<ActorView> Actors { get; set; } = Array.Empty<ActorView>();
     public bool Paused { get; set; } = true;
     public bool SidePaddle { get; set; }
     public TextObjectGranularity BrickGranularity => TextObjectGranularity.Word;
-    public TextCollisionMode TextCollisionMode { get; set; } = TextCollisionMode.Bounce;
+    public TextCollisionMode TextCollisionMode
+    {
+        get => _textCollisionMode;
+        set
+        {
+            _textCollisionMode = value;
+            RefreshHud();
+        }
+    }
     public bool OnomatopoeiaEnabled
     {
         get => _effects.OnomatopoeiaEnabled;
@@ -51,13 +56,12 @@ public partial class BrickbatOverlay : Control
     public event Action<string>? SoundRequested;
     public bool HudEditable
     {
-        get => _hudEditable;
+        get => _hud?.HudEditable ?? false;
         set
         {
-            _hudEditable = value;
-            MouseFilter = value ? MouseFilterEnum.Stop : MouseFilterEnum.Ignore;
-            if (!value)
-                _hudDragging = false;
+            if (_hud is not null)
+                _hud.HudEditable = value;
+            RefreshHud();
         }
     }
 
@@ -65,44 +69,15 @@ public partial class BrickbatOverlay : Control
     {
         MouseFilter = MouseFilterEnum.Ignore;
         _random.Randomize();
-        Resized += QueueRedraw;
-    }
-
-    public override void _GuiInput(InputEvent @event)
-    {
-        if (!HudEditable)
-            return;
-
-        if (@event is InputEventMouseButton mouseButton && mouseButton.ButtonIndex == MouseButton.Left)
+        PackedScene hudScene = GD.Load<PackedScene>("res://BrickbatHud.tscn");
+        _hud = hudScene.Instantiate<BrickbatHudView>();
+        AddChild(_hud);
+        RefreshHud();
+        Resized += () =>
         {
-            if (mouseButton.Pressed && GetHudRectForDraw().Grow(6f).HasPoint(mouseButton.Position))
-            {
-                _hudDragging = true;
-                _hudDragOffset = mouseButton.Position - GetHudRectForDraw().Position;
-                AcceptEvent();
-                return;
-            }
-
-            if (!mouseButton.Pressed && _hudDragging)
-            {
-                _hudDragging = false;
-                AcceptEvent();
-                return;
-            }
-        }
-
-        if (@event is InputEventMouseMotion motion && _hudDragging)
-        {
-            Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
-            Vector2 hudSize = HudSize;
-            Vector2 desired = motion.Position - _hudDragOffset;
-            _manualHudPosition = new Vector2(
-                Mathf.Clamp(desired.X, bounds.Position.X + 4f, Mathf.Max(bounds.Position.X + 4f, bounds.End.X - hudSize.X - 4f)),
-                Mathf.Clamp(desired.Y, bounds.Position.Y + 4f, Mathf.Max(bounds.Position.Y + 4f, bounds.End.Y - hudSize.Y - 4f))
-            );
             QueueRedraw();
-            AcceptEvent();
-        }
+            RefreshHud();
+        };
     }
 
     public override void _Process(double delta)
@@ -117,6 +92,7 @@ public partial class BrickbatOverlay : Control
         QueueNearbyOcrTargets();
         UpdateBall((float)delta);
         UpdateEffects((float)delta);
+        RefreshHud();
         QueueRedraw();
     }
 
@@ -142,7 +118,6 @@ public partial class BrickbatOverlay : Control
         foreach (Vector2 ballPosition in _ballPositions)
             DrawBall(ballPosition);
 
-        DrawHud();
     }
 
     private void DrawBall(Vector2 ballPosition)
@@ -230,14 +205,13 @@ public partial class BrickbatOverlay : Control
         _debrisSweepSeconds = 0;
         UpdatePaddle();
         _initialized = true;
+        RefreshHud();
         QueueRedraw();
     }
 
     public void ResetHudPosition()
     {
-        _manualHudPosition = null;
-        _hudDragging = false;
-        QueueRedraw();
+        _hud?.ResetPosition();
     }
 
     private void UpdatePaddle()
@@ -468,70 +442,31 @@ public partial class BrickbatOverlay : Control
         _effects.Update(delta);
     }
 
-    private void DrawHud()
+    private void RefreshHud()
     {
-        Rect2 hud = GetHudRectForDraw();
-        _lastHudRect = hud;
-        DrawRect(hud, new Color("#202A34", 0.88f), true);
-        DrawRect(hud, new Color("#D9E3EA", 0.65f), false, 1f);
-        if (HudEditable)
-        {
-            DrawRect(hud.Grow(3f), new Color("#FF2BD6", 0.44f), false, 2f);
-            DrawCircle(hud.Position + new Vector2(hud.Size.X - 12f, 12f), 4f, new Color("#FFF0A8"));
-        }
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 22), $"SCORE  {_score}", HorizontalAlignment.Left, hud.Size.X - 24, 15, new Color("#F7F5EF"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 42), $"HITS   {_hits}", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 60), $"LEFT   {_bricks.Count}", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 78), $"BALLS  {_reserveBalls} stock / {_ballPositions.Count} live", HorizontalAlignment.Left, hud.Size.X - 24, 13, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 96), $"MB CD  {Mathf.CeilToInt((float)_multiballCooldownSeconds),2}s", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 114), $"{BrickGranularity.ToString().ToUpperInvariant(),-6} {TextCollisionMode.ToString().ToUpperInvariant()}", HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#D9E3EA"));
+        if (_hud is null)
+            return;
+
+        Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
+        Rect2? whitespace = Playfield?.FindWhitespaceRect(HudSize);
+        Vector2 suggestedPosition = whitespace?.Position ?? GetHudRect(bounds).Position;
         string ocrStatus = _recentDestroyedWords.Count >= 10
             ? "WORD CACHE READY"
             : Playfield?.Ocr.StatusText ?? "OCR OFF";
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 132), ocrStatus, HorizontalAlignment.Left, hud.Size.X - 24, 12, new Color("#8A97A5"));
-        DrawFoundPoem(hud);
-    }
-
-    private void DrawFoundPoem(Rect2 hud)
-    {
-        if (_recentDestroyedWords.Count == 0)
-        {
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), "FOUND POEM  0/7", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#8A97A5"));
-            return;
-        }
-
-        if (_recentDestroyedWords.Count < 7)
-        {
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count}/7", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FF2BD6"));
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174), string.Join("  ", WordsInReadingOrder()), HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FFF0A8"));
-            return;
-        }
-
-        DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 154), $"FOUND POEM  {_recentDestroyedWords.Count} WORDS", HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FF2BD6"));
-        string[] lines = BuildFoundPoemLines();
-        for (int i = 0; i < lines.Length; i++)
-            DrawString(ThemeDB.FallbackFont, hud.Position + new Vector2(12, 174 + i * 17), lines[i], HorizontalAlignment.Center, hud.Size.X - 24, 11, new Color("#FFF0A8"));
-    }
-
-    private string[] BuildFoundPoemLines()
-    {
-        string[] words = WordsInReadingOrder();
-        int[] lineLengths = words.Length switch
-        {
-            7 => [2, 3, 2],
-            8 => [3, 2, 3],
-            9 => [3, 3, 3],
-            _ => [3, 4, 3]
-        };
-        string[] lines = new string[3];
-        int wordIndex = 0;
-        for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
-        {
-            int count = Math.Min(lineLengths[lineIndex], words.Length - wordIndex);
-            lines[lineIndex] = string.Join("  ", words, wordIndex, count);
-            wordIndex += count;
-        }
-        return lines;
+        _hud.ApplyTelemetry(new BrickbatHudTelemetry(
+            _score,
+            _hits,
+            _bricks.Count,
+            _reserveBalls,
+            _ballPositions.Count,
+            Mathf.CeilToInt((float)_multiballCooldownSeconds),
+            BrickGranularity,
+            TextCollisionMode,
+            ocrStatus,
+            string.Join("\u001f", WordsInReadingOrder()),
+            bounds,
+            suggestedPosition,
+            Visible));
     }
 
     private string[] WordsInReadingOrder()
@@ -540,24 +475,6 @@ public partial class BrickbatOverlay : Control
         for (int i = 0; i < _recentDestroyedWords.Count; i++)
             words[i] = _recentDestroyedWords[_recentDestroyedWords.Count - 1 - i];
         return words;
-    }
-
-    private Rect2 GetHudRectForDraw()
-    {
-        Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
-        Vector2 hudSize = HudSize;
-        if (_manualHudPosition is Vector2 manual)
-        {
-            return new Rect2(
-                new Vector2(
-                    Mathf.Clamp(manual.X, bounds.Position.X + 4f, Mathf.Max(bounds.Position.X + 4f, bounds.End.X - hudSize.X - 4f)),
-                    Mathf.Clamp(manual.Y, bounds.Position.Y + 4f, Mathf.Max(bounds.Position.Y + 4f, bounds.End.Y - hudSize.Y - 4f))
-                ),
-                hudSize
-            );
-        }
-
-        return Playfield?.FindWhitespaceRect(hudSize) ?? GetHudRect(bounds);
     }
 
     private void DrawDeadZoneCover()

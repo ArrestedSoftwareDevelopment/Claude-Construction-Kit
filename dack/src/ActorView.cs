@@ -34,6 +34,7 @@ public partial class ActorView : Control
     private bool _dragging;
     private static readonly Color SpriteShadowModulate = new(0.08f, 0.09f, 0.10f, 0.24f);
 
+    public string EntityId { get; set; } = $"actor-{Guid.NewGuid():N}";
     public string ActorName { get; set; } = "Actor";
     public string AnimationSourceId { get; set; } = "";
     public SpriteAnimationSet? AnimationSet { get; set; }

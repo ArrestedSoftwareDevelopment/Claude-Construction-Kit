@@ -296,6 +296,16 @@ The family changes the cards and shelf groups available inside the stable worksp
 
 The target shell exposes the same stable workspaces in every family:
 
+**Implementation checkpoint (2026-08-14):** the RAD now mounts exactly these
+eight task tabs and presents Platformer, Brickbat, Pinball, and Overhead through
+one orthogonal family/preset selector. `WorkspaceRegistry` owns deterministic
+workspace/contribution identity and ordering. `DackSession` now owns the first
+extracted workspace-dirty/Snapshot identity, play phase/playset, stable
+selection, and command-history slices. Actors and placed World objects expose
+stable IDs and dedicated outliners; the shared Inspector remains beside every
+tab. The former family-first pages remain temporary dead-code adapters pending
+Phase-C removal, not visible navigation authority.
+
 1. Overview — preset summary, readiness, recommendations, recent changes, test notes
 2. Player — player Card, controls, spawn, scale, movement/physics
 3. Actors — enemies, NPCs, spawns, AI, perception, damage
@@ -583,7 +593,7 @@ Release smoke tests cover keyboard-only, Narrator and NVDA where practical, Magn
 
 The first executable Editor + Preview slice now promotes the earlier display probe into a real second Godot `Window`. **Use Two Monitors** keeps the Cockpit on the monitor where the creator invoked it and moves the existing root playfield window to another detected monitor. The Cockpit is reparented rather than copied, so the layout still has one level, one simulation tick, one selection, one OCR/clone state, and one command history. Closing the Cockpit window or losing the second monitor reparents it into the surviving playfield window automatically. Snapshot Workshop follows the Cockpit window; further editor-owned surfaces such as the complete Sprite Studio window remain part of the broader shell refactor.
 
-The corresponding one-monitor fallback is **drag-to-reveal**. Starting a shelf-card drag or direct manipulation of an actor, world object, endpoint, or transformable source region temporarily hides the Cockpit without changing Build authority or simulation state. The native playfield remains fully visible until the left button is released or the drag is cancelled, at which point the Cockpit returns. A global release check prevents an off-object mouse-up from stranding the editor. This behavior is disabled in the two-monitor layout because the playfield is already continuously visible.
+The one-monitor layout no longer hides the Cockpit automatically during a drag. That behavior obscured menus at exactly the moment a creator needed to combine placement with tool access. Interface visibility and simulation authority are independent: **E** enters Edit and exposes the editor, **P** enters Play and hides it, and **Esc** hides or restores the editor without changing the current mode. Dragging a Card, actor, world object, endpoint, or source region never changes interface visibility. Live-desktop pointer ownership keeps a dedicated Esc safety release before the normal visibility toggle.
 
 ### Work + Clone
 
