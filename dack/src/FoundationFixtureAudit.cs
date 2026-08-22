@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace Dack;
@@ -31,7 +32,8 @@ public static class FoundationFixtureAudit
         AuditLevelPersistence();
         AuditSessionStateSeams();
         AuditWorkspaceRegistry();
-        GD.Print("FOUNDATION FIXTURE AUDIT PASS: sprite grid, animation sequence/events, seeded maze, text-surface routes, platformer locomotion/enemy intent/runtime/world query/spawning, level persistence, session/history, presentation safety, workspace registry");
+        AuditScreenPuzzleBoard();
+        GD.Print("FOUNDATION FIXTURE AUDIT PASS: sprite grid, animation sequence/events, seeded maze, text-surface routes, platformer locomotion/enemy intent/runtime/world query/spawning, level persistence, session/history, presentation safety, workspace registry, screen-reassembly puzzles");
     }
 
     private static void AuditNineteenCellStrip()
@@ -288,9 +290,9 @@ public static class FoundationFixtureAudit
             enemyAiEnabled = true,
             worldObjects =
             [
-                LevelWorldObject.FromWorldObject(ladder),
-                LevelWorldObject.FromWorldObject(barrel),
-                LevelWorldObject.FromWorldObject(enemySpawn)
+                WorldObjectLevelAdapter.Capture(ladder),
+                WorldObjectLevelAdapter.Capture(barrel),
+                WorldObjectLevelAdapter.Capture(enemySpawn)
             ],
             actors =
             [
@@ -337,8 +339,8 @@ public static class FoundationFixtureAudit
         Require(restored.sourceSnapshotPath == source.sourceSnapshotPath
             && restored.sourceSnapshotName == source.sourceSnapshotName,
             "Frozen Snapshot identity did not round-trip with the level.");
-        WorldObject restoredLadder = restored.worldObjects[0].ToWorldObject();
-        WorldObject restoredBarrel = restored.worldObjects[1].ToWorldObject();
+        WorldObject restoredLadder = WorldObjectLevelAdapter.Resolve(restored.worldObjects[0]);
+        WorldObject restoredBarrel = WorldObjectLevelAdapter.Resolve(restored.worldObjects[1]);
         Require(restoredLadder.InstanceId == ladder.InstanceId
             && restoredLadder.Kind == WorldObjectKind.Ladder
             && restoredLadder.Start.IsEqualApprox(ladder.Start)
@@ -348,6 +350,32 @@ public static class FoundationFixtureAudit
             && restoredBarrel.Kind == WorldObjectKind.RollingBarrel
             && Mathf.IsEqualApprox(restoredBarrel.SpeedUnits, barrel.SpeedUnits),
             "Rolling-barrel identity or speed did not round-trip.");
+
+        string recoveryPath = Path.Combine(Path.GetTempPath(), $"dack-level-recovery-{Guid.NewGuid():N}.dacklevel");
+        string recoveryBackupPath = recoveryPath + ".bak";
+        try
+        {
+            DackLevelCodec.SaveAtomic(recoveryPath, source);
+            DackLevelManifest newer = DackLevelCodec.TryDeserialize(json, out DackLevelManifest? cloned, out _)
+                && cloned is not null
+                    ? cloned
+                    : throw new InvalidOperationException("Could not clone recovery fixture.");
+            newer.name = "Newer Fixture";
+            DackLevelCodec.SaveAtomic(recoveryPath, newer);
+            File.WriteAllText(recoveryPath, "{ deliberately damaged level");
+            Require(DackLevelCodec.TryLoad(recoveryPath, out DackLevelManifest? recovered, out string recoveryNotice)
+                    && recovered is not null
+                    && recovered.name == source.name
+                    && recoveryNotice.Contains("last-known-good backup", StringComparison.OrdinalIgnoreCase),
+                "Level repository did not recover the previous atomic save from its last-known-good backup.");
+        }
+        finally
+        {
+            if (File.Exists(recoveryPath))
+                File.Delete(recoveryPath);
+            if (File.Exists(recoveryBackupPath))
+                File.Delete(recoveryBackupPath);
+        }
         LevelActor restoredGuard = restored.actors[1];
         Require(restoredGuard.entityId == "guard-fixture"
             && restoredGuard.aiMode == ActorAiMode.Defend.ToString()
@@ -355,6 +383,26 @@ public static class FoundationFixtureAudit
             && restoredGuard.canFireProjectiles == true
             && restoredGuard.shotToughness == 4,
             "Enemy identity, role, animation, weapon, or toughness did not round-trip.");
+        Require(restored.actorInstances.Count == 2,
+            "Legacy expanded actors were not upgraded to source-linked actor instances in memory.");
+        LevelActorInstance sparseGuard = restored.actorInstances.Single(actor => actor.entityId == "guard-fixture");
+        Require(sparseGuard.baseCardId == "tgc-blue-guard"
+            && sparseGuard.overrides.shotToughness == 4
+            && sparseGuard.overrides.radarRangeUnits == 34
+            && sparseGuard.overrides.aiMode is null
+            && sparseGuard.overrides.name is null,
+            "Sparse enemy migration did not retain only values that differ from the Blue Guard Card defaults.");
+        DackLevelManifest sparseAuthoritative = restored;
+        sparseAuthoritative.actorInstances.Single(actor => actor.entityId == "guard-fixture").overrides.aiMode = ActorAiMode.TrackPlayer.ToString();
+        sparseAuthoritative.actors.Single(actor => actor.entityId == "guard-fixture").aiMode = ActorAiMode.Defend.ToString();
+        string sparseJson = DackLevelCodec.Serialize(sparseAuthoritative);
+        Require(sparseJson.Contains("\"baseCardId\": \"tgc-blue-guard\"", StringComparison.Ordinal)
+            && !sparseJson.Contains("\"name\": null", StringComparison.Ordinal),
+            "Sparse actor JSON omitted its base Card or serialized null override noise.");
+        Require(DackLevelCodec.TryDeserialize(sparseJson, out DackLevelManifest? sparseRestored, out string sparseError)
+            && sparseRestored is not null
+            && sparseRestored.actors.Single(actor => actor.entityId == "guard-fixture").aiMode == ActorAiMode.TrackPlayer.ToString(),
+            "Sparse actor instances were not authoritative over the expanded compatibility projection: " + sparseError);
         Require(restored.enemySpawnBindings.Count == 1
             && restored.enemySpawnBindings[0].markerId == "spawn-fixture"
             && restored.enemySpawnBindings[0].enemyTemplateId == "guard-fixture",
@@ -380,6 +428,47 @@ public static class FoundationFixtureAudit
             && document.TryGetEnemySpawnBinding("spawn-fixture", out EnemySpawnBinding indexedSpawn)
             && indexedSpawn.EnemyTemplateId == "guard-fixture",
             "LevelDocument did not index the enemy-spawn binding.");
+        WorldObject editedLadder = indexedLadder! with { SpeedUnits = 19f };
+        LevelDocument editedDocument = document.WithWorldObject(editedLadder);
+        Require(editedDocument.TryGetWorldObject("ladder-fixture", out WorldObject? liveEditedLadder)
+            && liveEditedLadder is not null
+            && Mathf.IsEqualApprox(liveEditedLadder.SpeedUnits, 19f)
+            && document.TryGetWorldObject("ladder-fixture", out WorldObject? immutableOriginalLadder)
+            && immutableOriginalLadder is not null
+            && !Mathf.IsEqualApprox(immutableOriginalLadder.SpeedUnits, 19f),
+            "Copy-on-write world editing mutated the prior LevelDocument or lost the replacement.");
+        WorldObject addedCoin = new(WorldObjectKind.Coin, new Vector2(40, 40), new Vector2(48, 48))
+        {
+            InstanceId = "coin-live-fixture"
+        };
+        LevelDocument addedDocument = editedDocument.WithWorldObject(addedCoin);
+        Require(addedDocument.WorldObjectCount == document.WorldObjectCount + 1
+            && addedDocument.TryGetWorldObject("coin-live-fixture", out _),
+            "Live LevelDocument world insertion did not retain the new stable identity.");
+        LevelDocument removedSpawnDocument = addedDocument.WithoutWorldObject("spawn-fixture");
+        Require(removedSpawnDocument.WorldObjectCount == document.WorldObjectCount
+            && removedSpawnDocument.EnemySpawnBindingCount == 0,
+            "Removing a live world object did not prune its dependent spawn binding.");
+        LevelActor guardEdit = document.ToManifest().actors.Single(actor => actor.entityId == "guard-fixture");
+        guardEdit.radarRangeUnits = 77f;
+        LevelDocument actorEditedDocument = document.WithActor(guardEdit);
+        Require(actorEditedDocument.TryGetActor("guard-fixture", out LevelActorIdentity actorEditedIdentity)
+            && actorEditedIdentity.EntityId == "guard-fixture"
+            && document.TryGetActor("guard-fixture", out _),
+            "Copy-on-write actor editing lost its stable identity or mutated the prior document.");
+        LevelDocument removedActorDocument = actorEditedDocument.WithoutActor("guard-fixture");
+        Require(removedActorDocument.ActorCount == document.ActorCount - 1
+            && removedActorDocument.EnemySpawnBindingCount == 0,
+            "Removing a live actor did not prune its dependent spawn binding.");
+        LevelDocument unboundDocument = document.WithoutEnemySpawnBinding("spawn-fixture");
+        Require(unboundDocument.EnemySpawnBindingCount == 0
+            && document.EnemySpawnBindingCount == 1,
+            "Copy-on-write spawn unbinding mutated the prior document or retained the binding.");
+        LevelDocument reboundDocument = unboundDocument.WithEnemySpawnBinding(
+            new EnemySpawnBinding("spawn-fixture", "guard-fixture"));
+        Require(reboundDocument.TryGetEnemySpawnBinding("spawn-fixture", out EnemySpawnBinding reboundSpawn)
+            && reboundSpawn.EnemyTemplateId == "guard-fixture",
+            "Live spawn rebinding did not restore the marker/template identities.");
         DackSession documentSession = new();
         bool documentScopePublished = false;
         documentSession.Changed += change => documentScopePublished |= change.Scope == DackSessionChange.LevelDocument;
@@ -617,6 +706,12 @@ public static class FoundationFixtureAudit
 
     private static void AuditSessionStateSeams()
     {
+        IntakeRecipe defaultIntake = IntakeRecipe.Empty("profile-fixture");
+        Require(defaultIntake.OcrProfile == OcrImportProfile.Balanced,
+            "New intake recipes did not default to Balanced OCR quality.");
+        Require((defaultIntake with { OcrProfile = OcrImportProfile.Thorough }).OcrProfile == OcrImportProfile.Thorough,
+            "Intake recipes did not retain an explicit OCR quality choice.");
+
         DackSession session = new();
         DackSessionChange observed = DackSessionChange.None;
         session.Changed += change => observed |= change.Scope;
@@ -626,6 +721,36 @@ public static class FoundationFixtureAudit
         session.Selection.Select(new SelectionRef(SelectionKind.Actor, "actor-fixture", "Fixture Actor", 3));
         session.Workspace.MarkDirty("Fixture property changed");
         session.PlatformerRuntime.Score = 10;
+
+        int alreadyAppliedValue = 9;
+        DackSession gestureSession = new();
+        AuthoringGestureCoordinator<int> gesture = new();
+        Require(gesture.Begin("fixture", "Moved fixture", 2),
+            "Authoring gesture coordinator did not begin a stable-ID edit.");
+        Require(!gesture.Begin("fixture", "Duplicate fixture edit", 4),
+            "Authoring gesture coordinator allowed a duplicate edit for one stable ID.");
+        Require(gesture.TryCommit("fixture", 9, value => alreadyAppliedValue = value, out IWorkspaceCommand? gestureCommand)
+                && gestureCommand is not null
+                && !gesture.AnyActive,
+            "Authoring gesture coordinator did not produce one completed command.");
+        gestureSession.RecordExecuted(gestureCommand!);
+        Require(alreadyAppliedValue == 9 && gestureSession.History.UndoCount == 1,
+            "Recording a completed gesture replayed it or failed to create one history entry.");
+        Require(gestureSession.History.TryUndo() && alreadyAppliedValue == 2,
+            "Completed authoring gesture did not undo to its captured baseline.");
+        Require(gestureSession.History.TryRedo() && alreadyAppliedValue == 9,
+            "Completed authoring gesture did not redo its final value.");
+        Require(gesture.Begin("no-op", "No-op fixture edit", 9)
+                && !gesture.TryCommit("no-op", 9, value => alreadyAppliedValue = value, out _)
+                && !gesture.AnyActive,
+            "Authoring gesture coordinator retained or recorded a no-op edit.");
+
+        Require(BrickbatSemanticPowerups.Resolve("deadline").Kind == BrickbatPowerupKind.DeadlineExtension,
+            "Brickbat semantic vocabulary did not recognize a deadline extension.");
+        Require(BrickbatSemanticPowerups.Resolve("Please duplicate this copy").Kind == BrickbatPowerupKind.Duplicate,
+            "Brickbat semantic vocabulary did not preserve deterministic reading-order priority.");
+        Require(BrickbatSemanticPowerups.Resolve("ordinary prose").Kind == BrickbatPowerupKind.None,
+            "Brickbat semantic vocabulary promoted an ordinary word to a power-up.");
 
         Require(session.Play.State.Phase == PlaySessionPhase.Play, "Play session phase projection is inconsistent.");
         session.Play.EnterEdit();
@@ -674,6 +799,67 @@ public static class FoundationFixtureAudit
         Require(pixelSession.History.TryUndo() && pixelModel.Pixels.GetPixelv(pixelCell).IsEqualApprox(originalPixel), "Undo did not restore the pre-draft sprite pixels.");
         Require(pixelSession.History.TryRedo() && pixelModel.Pixels.GetPixelv(pixelCell).IsEqualApprox(draftPixel), "Redo did not restore the applied sprite pixels.");
 
+        ActorView editorBoundaryActor = new() { ActorName = "Scout 8" };
+        Require(editorBoundaryActor.MouseFilter == Control.MouseFilterEnum.Stop
+                && editorBoundaryActor.TooltipText == "Select Scout 8",
+            "Actor editor interaction did not expose its selection affordance in Build.");
+        editorBoundaryActor.EditorMode = false;
+        Require(editorBoundaryActor.MouseFilter == Control.MouseFilterEnum.Ignore
+                && string.IsNullOrEmpty(editorBoundaryActor.TooltipText),
+            "Actor selection tooltip or pointer authority leaked into Play.");
+        editorBoundaryActor.EditorMode = true;
+        Require(editorBoundaryActor.MouseFilter == Control.MouseFilterEnum.Stop
+                && editorBoundaryActor.TooltipText == "Select Scout 8",
+            "Actor editor interaction did not recover after returning to Build.");
+
+        ActorView projectedActor = new();
+        LevelActor projectedSource = new()
+        {
+            index = 3,
+            entityId = "adapter-guard",
+            name = "Hunting Guard",
+            animationSourceId = "fixture-source",
+            animationSource = "fixture-source",
+            motionState = ActorMotionState.Run.ToString(),
+            visible = true,
+            facingRight = false,
+            manualPlacement = true,
+            shotToughness = 5,
+            radarRangeUnits = 63f,
+            aiMode = ActorAiMode.TrackPlayer.ToString(),
+            textAware = true,
+            canFireProjectiles = true,
+            projectileCardId = "enemy-fireball",
+            effectCardId = "explosion-pack-b",
+            tint = "55aaff",
+            opacity = 0.75f,
+            shadowEnabled = false,
+            x = 120f,
+            y = 80f,
+            width = 40f,
+            height = 52f
+        };
+        ActorLevelAdapter.Apply(projectedActor, projectedSource, pixelModel, homePositionOverride: new Vector2(100f, 80f), playableOverride: false);
+        LevelActor projectedRoundTrip = ActorLevelAdapter.Capture(projectedActor, 3, "fixture-source");
+        Require(projectedActor.EntityId == "adapter-guard"
+            && projectedActor.AiMode == ActorAiMode.TrackPlayer
+            && projectedActor.HomePosition.IsEqualApprox(new Vector2(100f, 80f))
+            && projectedRoundTrip.name == "Hunting Guard"
+            && projectedRoundTrip.projectileCardId == "enemy-fireball"
+            && Mathf.IsEqualApprox(projectedRoundTrip.radarRangeUnits, 63f)
+            && projectedRoundTrip.width == 40f,
+            "ActorLevelAdapter did not preserve resolved actor identity, overrides, placement, or bindings.");
+        projectedActor.Free();
+        ActorView sparseProjectedActor = new();
+        LevelActorInstance sparseProjected = LevelActorInstance.FromResolved(projectedRoundTrip);
+        ActorLevelAdapter.Apply(sparseProjectedActor, sparseProjected, pixelModel, playableOverride: false);
+        Require(sparseProjectedActor.EntityId == "adapter-guard"
+            && sparseProjectedActor.ActorName == "Hunting Guard"
+            && sparseProjectedActor.AiMode == ActorAiMode.TrackPlayer
+            && sparseProjectedActor.Position.IsEqualApprox(new Vector2(120f, 80f)),
+            "ActorLevelAdapter did not apply the canonical sparse actor instance directly.");
+        sparseProjectedActor.Free();
+
         PresentationSafetyService safety = session.PresentationSafety;
         Require(!safety.TryArmInteraction(20), "Desktop interaction armed without an active overlay.");
         safety.EnterOverlay();
@@ -716,6 +902,7 @@ public static class FoundationFixtureAudit
         Require(registry.ContributionsFor(DackWorkspaceId.World, "platformer").Any(item => item.Id == "platform-construction"), "Platformer World contribution is missing.");
         Require(registry.ContributionsFor(DackWorkspaceId.Effects, "brickbat").Any(item => item.Id == "brickbat-effects"), "Brickbat Effects contribution is missing.");
         Require(registry.ContributionsFor(DackWorkspaceId.World, "brickbat").All(item => item.FamilyId is "*" or "brickbat"), "Family contribution filtering leaked another toolkit.");
+        Require(registry.ContributionsFor(DackWorkspaceId.Effects, "reassembly").Any(item => item.Id == "placement-effects"), "Reassembly placement-effects contribution is missing.");
 
         UiWorkspaceState ui = new();
         ui.GoToWorkspace(DackWorkspaceId.World);
@@ -726,6 +913,49 @@ public static class FoundationFixtureAudit
         EditorShellController shell = new(ui);
         Require(shell.ResolveEscape(new EditorShellContext(false)) == EditorShellEscapeAction.ToggleEditor, "Esc did not retain independent interface visibility authority.");
         Require(shell.ResolveEscape(new EditorShellContext(true)) == EditorShellEscapeAction.ReleaseDesktopInteraction, "Esc did not retain its live-desktop pointer safety escape.");
+    }
+
+    private static void AuditScreenPuzzleBoard()
+    {
+        ScreenPuzzleRecipe swapRecipe = new(ScreenPuzzlePreset.TileSwap, 2, 2, 42);
+        ScreenPuzzleBoard first = new();
+        ScreenPuzzleBoard second = new();
+        first.Reset(swapRecipe);
+        second.Reset(swapRecipe);
+        Require(first.Layout.SequenceEqual(second.Layout), "Identical Reassembly seeds produced different tile layouts.");
+        Require(!first.Completed && first.Layout.OrderBy(value => value).SequenceEqual(new[] { 0, 1, 2, 3 }), "Tile Swap shuffle is solved or lost a source piece.");
+
+        first.Restore(swapRecipe, new[] { 1, 0, 2, 3 });
+        Require(!first.Activate(0).Changed, "The first Tile Swap selection mutated the board.");
+        ScreenPuzzleMoveResult solvedSwap = first.Activate(1);
+        Require(solvedSwap.Changed && solvedSwap.Completed && first.Completed, "A final Tile Swap did not complete the board.");
+
+        ScreenPuzzleRecipe slidingRecipe = new(ScreenPuzzlePreset.SlidingNumbers, 4, 3, 8675309);
+        first.Reset(slidingRecipe);
+        second.Reset(slidingRecipe);
+        Require(first.Layout.SequenceEqual(second.Layout), "Identical sliding-puzzle seeds produced different layouts.");
+        Require(!first.Completed && first.Layout.Count(value => value == -1) == 1, "Sliding shuffle was solved or lost its single vacancy.");
+        int vacancy = Array.IndexOf(first.Layout, -1);
+        int adjacent = vacancy % slidingRecipe.Columns > 0 ? vacancy - 1 : vacancy + 1;
+        Require(first.Activate(adjacent).Changed, "A tile adjacent to the sliding vacancy did not move.");
+
+        ScreenPuzzleRecipe jigsawRecipe = new(ScreenPuzzlePreset.Jigsaw, 2, 2, 314159);
+        first.Restore(jigsawRecipe, new[] { 1, 0, 2, 3 });
+        Require(!first.MovePiece(2, 3).Changed, "Jigsaw moved an already locked correct piece.");
+        ScreenPuzzleMoveResult solvedJigsaw = first.MovePiece(0, 1);
+        Require(solvedJigsaw.Changed && solvedJigsaw.Completed, "Dragging the last Jigsaw piece home did not complete the board.");
+
+        ScreenPuzzleRecipe shapeRecipe = new(ScreenPuzzlePreset.Jigsaw, 3, 3, 271828);
+        Rect2 shapeBounds = new(100, 100, 180, 140);
+        Vector2[] firstShape = JigsawPieceGeometry.BuildPolygon(4, shapeRecipe, shapeBounds);
+        Vector2[] secondShape = JigsawPieceGeometry.BuildPolygon(4, shapeRecipe, shapeBounds);
+        Require(firstShape.Length >= 28 && firstShape.SequenceEqual(secondShape), "Jigsaw edge geometry is incomplete or non-deterministic.");
+        Require(firstShape.Any(point =>
+                !Mathf.IsEqualApprox(point.X, shapeBounds.Position.X)
+                && !Mathf.IsEqualApprox(point.X, shapeBounds.End.X)
+                && !Mathf.IsEqualApprox(point.Y, shapeBounds.Position.Y)
+                && !Mathf.IsEqualApprox(point.Y, shapeBounds.End.Y)),
+            "An interior Jigsaw piece did not produce a curved tab/socket contour.");
     }
 
     private sealed class FixtureCommand(string description, Action execute, Action undo) : IWorkspaceCommand

@@ -60,18 +60,59 @@ public static class OcrGuidedTextMeshAnalyzer
             return new TextMeshRevision(AlgorithmVersion, applicationBoundary, manual, validation, "creator");
         }
 
-        string cacheKey = $"{baseline.ContentHash}:{applicationBoundary.Position.X},{applicationBoundary.Position.Y},{applicationBoundary.Size.X},{applicationBoundary.Size.Y}";
+        string cacheKey = $"{baseline.ContentHash}:{applicationBoundary.Position.X},{applicationBoundary.Position.Y},{applicationBoundary.Size.X},{applicationBoundary.Size.Y}:{recipe.OcrProfile}";
         OcrLayoutRevision? layout;
         lock (CacheLock)
             LayoutCache.TryGetValue(cacheKey, out layout);
-        layout ??= TryLoadLayoutCache(baseline, applicationBoundary);
+        layout ??= TryLoadLayoutCache(baseline, applicationBoundary, recipe.OcrProfile);
         if (layout is null)
         {
-            if (!Provider.TryRead(nativeImage, applicationBoundary, out layout, out status) || layout is null)
+            if (!Provider.TryRead(nativeImage, applicationBoundary, OcrLayoutRequest.Primary, out layout, out status) || layout is null)
                 return null;
+
+            if (recipe.OcrProfile != OcrImportProfile.Fast)
+            {
+                IReadOnlyList<Rect2I> recoveryRegions = FindRecoveryRegions(
+                    applicationBoundary,
+                    layout.Words,
+                    inkConfidence,
+                    baseline.PixelSize,
+                    recipe.OcrProfile);
+                List<OcrLayoutWord> combined = layout.Words.ToList();
+                int nextOrder = combined.Select(word => word.ReadingOrder).DefaultIfEmpty(-1).Max() + 1;
+                int recovered = 0;
+                for (int i = 0; i < recoveryRegions.Count; i++)
+                {
+                    if (!Provider.TryRead(
+                            nativeImage,
+                            recoveryRegions[i],
+                            OcrLayoutRequest.Recovery($"recovery-{i + 1}"),
+                            out OcrLayoutRevision? recovery,
+                            out _)
+                        || recovery is null)
+                        continue;
+
+                    foreach (OcrLayoutWord word in recovery.Words)
+                    {
+                        // Balanced recovery adds genuinely uncovered content.
+                        // It may not replace a native-pass word merely because
+                        // preprocessing assigned a different box or confidence.
+                        if (layout.Words.Any(primary => PositiveAreaOverlap(primary.Bounds, word.Bounds)))
+                            continue;
+                        combined.Add(word with { ReadingOrder = nextOrder++ });
+                        recovered++;
+                    }
+                }
+                layout = layout with
+                {
+                    Provider = recovered > 0 ? $"{layout.Provider}+selective-high-contrast" : layout.Provider,
+                    Words = combined
+                };
+                status += $" {recipe.OcrProfile} recovery inspected {recoveryRegions.Count} regions and proposed {recovered} additional words.";
+            }
             lock (CacheLock)
                 LayoutCache[cacheKey] = layout;
-            SaveLayoutCache(baseline, layout);
+            SaveLayoutCache(baseline, layout, recipe.OcrProfile);
         }
         else
         {
@@ -102,15 +143,18 @@ public static class OcrGuidedTextMeshAnalyzer
         return new TextMeshRevision(AlgorithmVersion, applicationBoundary, normalized, result, layout.Provider);
     }
 
-    private static OcrLayoutRevision? TryLoadLayoutCache(SnapshotBaseline baseline, Rect2I boundary)
+    private static OcrLayoutRevision? TryLoadLayoutCache(
+        SnapshotBaseline baseline,
+        Rect2I boundary,
+        OcrImportProfile profile)
     {
-        string path = LayoutCachePath(baseline, boundary);
+        string path = LayoutCachePath(baseline, boundary, profile);
         if (!File.Exists(path))
             return null;
         try
         {
             string[] lines = File.ReadAllLines(path);
-            if (lines.Length == 0 || lines[0] != "DACK-OCR-LAYOUT-1")
+            if (lines.Length == 0 || lines[0] != "DACK-OCR-LAYOUT-2")
                 return null;
             List<OcrLayoutWord> words = [];
             foreach (string line in lines.Skip(1))
@@ -128,7 +172,7 @@ public static class OcrGuidedTextMeshAnalyzer
                 words.Add(new OcrLayoutWord(fields[0], fields[1], order, new Rect2I(x, y, width, height), text, confidence));
             }
             OcrLayoutRevision layout = new("tesseract-cli-cache", "5.x", "eng", boundary, words);
-            string key = $"{baseline.ContentHash}:{boundary.Position.X},{boundary.Position.Y},{boundary.Size.X},{boundary.Size.Y}";
+            string key = $"{baseline.ContentHash}:{boundary.Position.X},{boundary.Position.Y},{boundary.Size.X},{boundary.Size.Y}:{profile}";
             lock (CacheLock)
                 LayoutCache[key] = layout;
             return layout;
@@ -139,13 +183,16 @@ public static class OcrGuidedTextMeshAnalyzer
         }
     }
 
-    private static void SaveLayoutCache(SnapshotBaseline baseline, OcrLayoutRevision layout)
+    private static void SaveLayoutCache(
+        SnapshotBaseline baseline,
+        OcrLayoutRevision layout,
+        OcrImportProfile profile)
     {
         try
         {
-            string path = LayoutCachePath(baseline, layout.ApplicationBoundary);
+            string path = LayoutCachePath(baseline, layout.ApplicationBoundary, profile);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            List<string> lines = ["DACK-OCR-LAYOUT-1"];
+            List<string> lines = ["DACK-OCR-LAYOUT-2"];
             lines.AddRange(layout.Words.Select(word => string.Join('\t',
                 word.ProposalId,
                 word.LineId,
@@ -172,11 +219,73 @@ public static class OcrGuidedTextMeshAnalyzer
         }
     }
 
-    private static string LayoutCachePath(SnapshotBaseline baseline, Rect2I boundary)
+    private static string LayoutCachePath(
+        SnapshotBaseline baseline,
+        Rect2I boundary,
+        OcrImportProfile profile)
     {
         string root = ProjectSettings.GlobalizePath("res://.godot/ocr-layout-cache");
-        string name = $"{baseline.ContentHash[..16]}-{boundary.Position.X}-{boundary.Position.Y}-{boundary.Size.X}-{boundary.Size.Y}.tsv";
+        string name = $"{baseline.ContentHash[..16]}-{boundary.Position.X}-{boundary.Position.Y}-{boundary.Size.X}-{boundary.Size.Y}-{profile.ToString().ToLowerInvariant()}.tsv";
         return Path.Combine(root, name);
+    }
+
+    private static IReadOnlyList<Rect2I> FindRecoveryRegions(
+        Rect2I boundary,
+        IReadOnlyList<OcrLayoutWord> primaryWords,
+        byte[] ink,
+        Vector2I imageSize,
+        OcrImportProfile profile)
+    {
+        int tileWidth = profile == OcrImportProfile.Thorough ? 320 : 480;
+        int tileHeight = profile == OcrImportProfile.Thorough ? 180 : 240;
+        int maximumRegions = profile == OcrImportProfile.Thorough ? 10 : 4;
+        bool[] covered = new bool[imageSize.X * imageSize.Y];
+
+        foreach (OcrLayoutWord word in primaryWords)
+        {
+            Rect2I bounds = word.Bounds.Grow(2).Intersection(boundary);
+            for (int y = bounds.Position.Y; y < bounds.End.Y; y++)
+            for (int x = bounds.Position.X; x < bounds.End.X; x++)
+                covered[y * imageSize.X + x] = true;
+        }
+
+        List<(Rect2I Bounds, int Score)> candidates = [];
+        for (int top = boundary.Position.Y; top < boundary.End.Y; top += tileHeight)
+        for (int left = boundary.Position.X; left < boundary.End.X; left += tileWidth)
+        {
+            Rect2I tile = new(
+                left,
+                top,
+                Math.Min(tileWidth, boundary.End.X - left),
+                Math.Min(tileHeight, boundary.End.Y - top));
+            int supportedInk = 0;
+            int uncoveredInk = 0;
+            for (int y = tile.Position.Y; y < tile.End.Y; y++)
+            for (int x = tile.Position.X; x < tile.End.X; x++)
+            {
+                int index = y * imageSize.X + x;
+                if (ink[index] < SupportedInk)
+                    continue;
+                supportedInk++;
+                if (!covered[index])
+                    uncoveredInk++;
+            }
+
+            if (uncoveredInk < 18 || supportedInk == 0)
+                continue;
+            float uncoveredShare = uncoveredInk / (float)supportedInk;
+            if (uncoveredShare < 0.012f && uncoveredInk < 80)
+                continue;
+            candidates.Add((tile, uncoveredInk));
+        }
+
+        return candidates
+            .OrderByDescending(candidate => candidate.Score)
+            .ThenBy(candidate => candidate.Bounds.Position.Y)
+            .ThenBy(candidate => candidate.Bounds.Position.X)
+            .Take(maximumRegions)
+            .Select(candidate => candidate.Bounds.Grow(16).Intersection(boundary))
+            .ToArray();
     }
 
     private static TextMeshWord? BuildSupportedWord(

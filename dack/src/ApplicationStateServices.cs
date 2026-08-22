@@ -57,6 +57,13 @@ public sealed class DackSession
             Workspace.MarkDirty(command.Description);
     }
 
+    public void RecordExecuted(IWorkspaceCommand command, bool marksWorkspaceDirty = true)
+    {
+        History.RecordExecuted(command);
+        if (marksWorkspaceDirty)
+            Workspace.MarkDirty(command.Description);
+    }
+
     private void Publish(DackSessionChange scope)
     {
         _revision++;
@@ -257,6 +264,14 @@ public sealed class CommandHistory
     {
         ArgumentNullException.ThrowIfNull(command);
         command.Execute();
+        _undo.Push(command);
+        _redo.Clear();
+        Changed?.Invoke();
+    }
+
+    public void RecordExecuted(IWorkspaceCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
         _undo.Push(command);
         _redo.Clear();
         Changed?.Invoke();

@@ -91,7 +91,27 @@ Rules:
 - A visible close gadget performs the same ordinary return as Esc.
 - Boss is not a close gadget, save command, or quit command.
 - Returning restores tab, card, selection, frame, Inspector section, scroll position, and simulation state.
-- Opening the Cockpit from play freezes simulation by default.
+- Opening or hiding ordinary UI never pauses or resets simulation by itself.
+  Freeze is explicit (`F7`) and Edit establishes authoring authority deliberately.
+
+### Launch and QuickLaunch spine
+
+The intended everyday flow is:
+
+`Live document/desktop → translucent DACK logo + key hint → UI fades away → QuickLaunch wheel → play`
+
+The launch mark establishes that DACK is secondary to the user's work, then gets
+out of the way. QuickLaunch is a small radial/picker surface containing recent
+and recommended game presets plus **Open Intake / Editor**. Selecting a game
+uses the current admitted source and cached analysis wherever possible; it does
+not force a full Cockpit visit. Right-click on an actor, target, HUD, or empty
+playfield context opens the appropriate quick commands/Inspector. Deep shelves,
+new assets, rules, and intake remain in the summonable Cockpit.
+
+If a second monitor is available, DACK automatically proposes—or restores the
+creator's saved preference for—placing durable editor UI there while leaving the
+source/playfield monitor visually clean. One-monitor use favors fading/transient
+surfaces rather than permanent chrome.
 
 ## Outside influences
 
@@ -392,6 +412,10 @@ Drag rules:
 Every inherited property/slot exposes the same concise actions:
 
 - **Reset to Card** — remove this instance's override;
+- **Make Primary for New Placements** — a mutually exclusive checkbox for enemy
+  variants; future placements/spawner assignments inherit this variant while
+  existing instances remain untouched. The control names its project/level
+  scope and never rewrites a locked source Card;
 - **Apply to Definition** — update a project-owned definition after showing how many instances inherit the change;
 - **Fork Card** — create a new reusable definition and optionally rebind this instance;
 - **Open Definition** — move sustained definition composition/animation work to Sprite Studio or the appropriate workspace.
@@ -526,7 +550,10 @@ Hide or neutralize every DACK window, mute DACK, release input, preserve exact p
 
 | Shortcut | Action |
 | --- | --- |
-| Esc | Close topmost ordinary surface; from pure Play, open Cockpit |
+| Esc | Hide/show or close the topmost ordinary UI surface; never pause or reset the active game |
+| P | Play/resume the existing run; never relaunch it |
+| E | Enter Edit and expose authoring UI while preserving run state |
+| R | Relaunch/reset only through the active playset's explicit reset contract |
 | F6 | Toggle Build and Play |
 | F7 | Freeze/Resume simulation |
 | Ctrl+Alt+B | Boss Key / immediate desktop safety |
@@ -593,7 +620,7 @@ Release smoke tests cover keyboard-only, Narrator and NVDA where practical, Magn
 
 The first executable Editor + Preview slice now promotes the earlier display probe into a real second Godot `Window`. **Use Two Monitors** keeps the Cockpit on the monitor where the creator invoked it and moves the existing root playfield window to another detected monitor. The Cockpit is reparented rather than copied, so the layout still has one level, one simulation tick, one selection, one OCR/clone state, and one command history. Closing the Cockpit window or losing the second monitor reparents it into the surviving playfield window automatically. Snapshot Workshop follows the Cockpit window; further editor-owned surfaces such as the complete Sprite Studio window remain part of the broader shell refactor.
 
-The one-monitor layout no longer hides the Cockpit automatically during a drag. That behavior obscured menus at exactly the moment a creator needed to combine placement with tool access. Interface visibility and simulation authority are independent: **E** enters Edit and exposes the editor, **P** enters Play and hides it, and **Esc** hides or restores the editor without changing the current mode. Dragging a Card, actor, world object, endpoint, or source region never changes interface visibility. Live-desktop pointer ownership keeps a dedicated Esc safety release before the normal visibility toggle.
+The one-monitor layout no longer hides the Cockpit automatically during a drag. That behavior obscured menus at exactly the moment a creator needed to combine placement with tool access. Interface visibility and simulation authority are independent: **E** enters Edit and exposes the editor, **P** resumes Play and hides it, and **Esc** hides or restores ordinary UI without changing mode or pausing simulation. **Relaunch** is separate and explicit; Play must not snap actors to Start, restore targets, clear transient run state, or rebuild the level. Dragging a Card, actor, world object, endpoint, or source region never changes interface visibility. Live-desktop pointer ownership keeps a dedicated Esc safety release before the normal visibility toggle.
 
 ### Work + Clone
 

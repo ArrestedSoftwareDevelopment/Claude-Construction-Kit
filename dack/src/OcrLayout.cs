@@ -32,6 +32,21 @@ public sealed record OcrLayoutRevision(
     Rect2I ApplicationBoundary,
     IReadOnlyList<OcrLayoutWord> Words);
 
+public enum OcrPreprocessMode
+{
+    NativeColor,
+    HighContrastGrayscale
+}
+
+public readonly record struct OcrLayoutRequest(
+    int PageSegmentationMode,
+    OcrPreprocessMode PreprocessMode,
+    string PassId)
+{
+    public static OcrLayoutRequest Primary => new(3, OcrPreprocessMode.NativeColor, "primary");
+    public static OcrLayoutRequest Recovery(string passId) => new(11, OcrPreprocessMode.HighContrastGrayscale, passId);
+}
+
 public sealed record TextMeshWord(
     string Id,
     string LineId,
@@ -59,7 +74,12 @@ public sealed record TextMeshRevision(
 
 public interface IOcrLayoutProvider
 {
-    bool TryRead(Image nativeImage, Rect2I applicationBoundary, out OcrLayoutRevision? layout, out string status);
+    bool TryRead(
+        Image nativeImage,
+        Rect2I applicationBoundary,
+        OcrLayoutRequest request,
+        out OcrLayoutRevision? layout,
+        out string status);
 }
 
 /// <summary>
@@ -75,7 +95,12 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
         "tesseract"
     ];
 
-    public bool TryRead(Image nativeImage, Rect2I applicationBoundary, out OcrLayoutRevision? layout, out string status)
+    public bool TryRead(
+        Image nativeImage,
+        Rect2I applicationBoundary,
+        OcrLayoutRequest request,
+        out OcrLayoutRevision? layout,
+        out string status)
     {
         layout = null;
         string? executable = ResolveExecutable();
@@ -89,6 +114,8 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
         try
         {
             Image sample = nativeImage.GetRegion(applicationBoundary);
+            if (request.PreprocessMode == OcrPreprocessMode.HighContrastGrayscale)
+                ApplyHighContrastGrayscale(sample);
             if (sample.SavePng(inputPath) != Error.Ok)
             {
                 status = "Could not create the OCR analysis view.";
@@ -105,7 +132,7 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
             start.ArgumentList.Add(inputPath);
             start.ArgumentList.Add("stdout");
             start.ArgumentList.Add("--psm");
-            start.ArgumentList.Add("3");
+            start.ArgumentList.Add(request.PageSegmentationMode.ToString(CultureInfo.InvariantCulture));
             start.ArgumentList.Add("-l");
             start.ArgumentList.Add("eng");
             start.ArgumentList.Add("tsv");
@@ -125,9 +152,11 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
                 return false;
             }
 
-            List<OcrLayoutWord> words = ParseTsv(output, applicationBoundary.Position);
+            List<OcrLayoutWord> words = ParseTsv(output, applicationBoundary.Position, request.PassId);
             layout = new OcrLayoutRevision(
-                "tesseract-cli",
+                request.PreprocessMode == OcrPreprocessMode.NativeColor
+                    ? "tesseract-cli"
+                    : "tesseract-cli-high-contrast",
                 "5.x",
                 "eng",
                 applicationBoundary,
@@ -159,7 +188,7 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
         }
     }
 
-    private static List<OcrLayoutWord> ParseTsv(string tsv, Vector2I offset)
+    private static List<OcrLayoutWord> ParseTsv(string tsv, Vector2I offset, string passId)
     {
         List<OcrLayoutWord> words = [];
         int order = 0;
@@ -179,8 +208,8 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
             string text = string.Join(" ", fields.Skip(11)).Trim();
             if (text.Length == 0)
                 continue;
-            string lineId = $"ocr-line-{fields[1]}-{fields[2]}-{fields[3]}-{fields[4]}";
-            string proposalId = $"ocr-word-{fields[1]}-{fields[2]}-{fields[3]}-{fields[4]}-{fields[5]}";
+            string lineId = $"ocr-line-{passId}-{fields[1]}-{fields[2]}-{fields[3]}-{fields[4]}";
+            string proposalId = $"ocr-word-{passId}-{fields[1]}-{fields[2]}-{fields[3]}-{fields[4]}-{fields[5]}";
             words.Add(new OcrLayoutWord(
                 proposalId,
                 lineId,
@@ -190,6 +219,34 @@ public sealed class TesseractLayoutProvider : IOcrLayoutProvider
                 Math.Clamp(confidence / 100f, 0f, 1f)));
         }
         return words;
+    }
+
+    private static void ApplyHighContrastGrayscale(Image image)
+    {
+        image.Convert(Image.Format.Rgba8);
+        int width = image.GetWidth();
+        int height = image.GetHeight();
+        if (width <= 0 || height <= 0)
+            return;
+
+        double sum = 0;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            Color pixel = image.GetPixel(x, y);
+            sum += pixel.R * 0.2126 + pixel.G * 0.7152 + pixel.B * 0.0722;
+        }
+
+        float midpoint = (float)(sum / (width * (double)height));
+        const float contrast = 1.65f;
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            Color pixel = image.GetPixel(x, y);
+            float luminance = pixel.R * 0.2126f + pixel.G * 0.7152f + pixel.B * 0.0722f;
+            float adjusted = Mathf.Clamp((luminance - midpoint) * contrast + midpoint, 0f, 1f);
+            image.SetPixel(x, y, new Color(adjusted, adjusted, adjusted, 1f));
+        }
     }
 
     private static string? ResolveExecutable()

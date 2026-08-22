@@ -63,12 +63,15 @@ Every substantial future documentation pass should use these labels consistently
 | --- | --- | --- |
 | [DACK-UI-Redesign-Proposal.md](DACK-UI-Redesign-Proposal.md) | Accepted unified shell specification; implementation in progress | File menu, stable task workspaces, family contributions, Cards/Shelves, modeless Inspector, session/window ownership |
 | [`../Desktop-Arena-Design-Doc.md`](../Desktop-Arena-Design-Doc.md) | Primary product design | Safe clone, office-native construction kits, semantic text, live desktop, delivery phases |
+| [`DACK-Major-Subsystem-Audit-Plan.md`](DACK-Major-Subsystem-Audit-Plan.md) | Refactor-to-feature audit gate | Ordered subsystem verdicts, evidence requirements, and selective feature-resumption rules |
+| [`audits/README.md`](audits/README.md) | Subsystem audit ledger | Current verdicts and links to dated evidence records |
 | [`DACK-Optimization-and-Refactoring-Plan.md`](DACK-Optimization-and-Refactoring-Plan.md) | Engineering control document | Stabilization, UI shoring, profiling, decomposition, performance gates |
 | [`DACK-GUI-Architecture.md`](DACK-GUI-Architecture.md) | Product UI architecture | Play/Build/Understand, tabbed cockpit, shelf, inspector, responsive layout |
 | [`DACK-Top-Level-Menu-Plan.md`](DACK-Top-Level-Menu-Plan.md) | Game taxonomy | View/control families, presets, and the Cards/tools they contribute to stable task workspaces |
 | [`DACK-Sprite-Studio-Mini-App.md`](DACK-Sprite-Studio-Mini-App.md) | Character/asset authoring UX | Pick, slice, animate, bind, attack, effects, sounds, boxes |
 | [`DACK-Ambient-Toys-and-Desk-Pets.md`](DACK-Ambient-Toys-and-Desk-Pets.md) | Ambient actor and desk-pet contract | Non-demanding activity, document reactions, laser-pointer chase, performance, safety, and restricted-asset fallback |
 | [`DACK-Brickbat-Builder.md`](DACK-Brickbat-Builder.md) | Brickbat rules/builder contract | Three-ball state, targets, mutation, bonuses, laser, HUD |
+| [`DACK-Reassembly-and-Screen-Puzzle-Family.md`](DACK-Reassembly-and-Screen-Puzzle-Family.md) | Screen-as-piece puzzle family | Shared slice/slot model, Tile Swap, Sliding Numbers, and shape-placement effects |
 | [`DACK-Asset-Audit-and-Sprite-Animator.md`](DACK-Asset-Audit-and-Sprite-Animator.md) | Asset intake and importer plan | Provenance, source-specific import profiles, curated defaults |
 | [`DACK-Kenney-All-in-One-Intake.md`](DACK-Kenney-All-in-One-Intake.md) | Kenney bundle intake and priority map | Audio-first curation, non-isometric queue, Sound Card contract, CC0 packaging policy |
 | [`DACK-Purchased-Asset-Intake-2026-08-11.md`](DACK-Purchased-Asset-Intake-2026-08-11.md) | Purchased-vault audit | PixelLevel generators, PixelMob animation schema, PixelItem grid fixture, alternate UI assets, and license boundaries |

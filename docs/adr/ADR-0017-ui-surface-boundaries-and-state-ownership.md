@@ -318,6 +318,62 @@ The first extraction is now executable rather than aspirational:
   world objects, endpoints, or source regions must never hide or restore the UI.
   The sole Esc priority exception is releasing live-desktop pointer ownership so
   the creator cannot be trapped in an interactive overlay.
+- Completed placement gestures now enter `DackSession.History` without replaying
+  their already-visible preview. Actor drags capture position, home position,
+  and manual-placement state by stable actor ID; world-object body, endpoint,
+  and elevator-range drags capture immutable `WorldObject` values by stable
+  instance ID. Releasing the pointer produces one Undo entry regardless of how
+  many preview updates occurred during the drag. Undo/Redo resolves the ID back
+  through the current scene adapter and updates the live `LevelDocument`.
+- Inspector edits now use the same preview/commit boundary. World speed,
+  thickness, range, tint, opacity, direction, rotation, and slope normalization
+  resolve immutable objects by stable instance ID. Actor AI, projectile ability,
+  text awareness, radar, toughness, scale, tint, opacity, visibility, shadow,
+  facing, name, and projectile/effect bindings resolve stable actor IDs. Slider
+  and color-picker gestures preview continuously and create one history entry on
+  release/close; keyboard and discrete changes create one intentional command.
+  Actor commands retain the complete affected Card-instance state so scale and
+  binding Undo cannot leave partial side effects behind. Actor movement,
+  Inspector edits, and rename now synchronize the same immutable document used
+  by Save rather than waiting for a later scene recapture.
+- World Card placement, duplication, deletion, and bulk clear now use commands
+  over immutable values and stable instance IDs. Undo restores the original
+  identity and attributes; deleting a bound Enemy Spawn Point also captures and
+  restores its enemy Card binding, while permanent removal prunes that dependent
+  relationship from `LevelDocument`. The initial scene is bound as a live
+  document at launch, and Save remains an atomic serialization of that owner.
+- Enemy Card placement, duplication, and deletion now use the same stable-ID
+  command boundary. New authored actors receive fresh identities instead of
+  inheriting a recycled pool slot ID; Undo/Redo restores source art references,
+  overrides, placement, and dependent Spawn Point bindings. Duplicate Instance
+  is bounded to five derived variants per animation/Card source (plus the base
+  placement). Runtime spawner copies remain pooled transients and do not enter
+  the authored document or consume this budget.
+- RAD v1 level persistence now records canonical `actorInstances`: stable ID,
+  base Card/source version, placement, and a null-free sparse override patch.
+  The resolved expanded `actors` list is emitted beside it temporarily as a
+  compatibility projection for the existing scene adapter. New reads prefer
+  the sparse instance if the two disagree; legacy files with only expanded
+  actors are upgraded in memory and are not rewritten until an explicit Save.
+  Generated fixtures verify both directions and confirm unchanged Blue Guard
+  defaults do not appear as fake overrides.
+- `ActorLevelAdapter` is now the only Godot projection boundary for saved actor
+  properties. Level load consumes canonical sparse `actorInstances` directly;
+  legacy expanded actors are upgraded by the codec before projection. Actor
+  Undo/Redo and level restoration share the same application rules and
+  `ActorAnimationCatalog`, eliminating duplicate source-switch and property-copy
+  blocks from `Main`. A generated adapter fixture covers identity, source,
+  hunting AI, home/placement, size, radar, toughness, appearance, and projectile/
+  effect bindings through expanded and sparse inputs.
+- `WorldObjectLevelAdapter` is now the matching persistence projection boundary
+  for world geometry and logic objects. Persistence DTOs remain data-only, while
+  the adapter owns conversion to and from the immutable runtime value.
+- `AuthoringGestureCoordinator<T>` now owns the shared preview-to-command
+  transaction for actor placement, actor Inspector gestures, and world-object
+  body/endpoint/property editing. It accepts stable IDs and immutable before/
+  after values, emits one command on completion, and discards duplicate or no-op
+  gestures. `Main` retains only scene lookup, preview, projection, and refresh
+  callbacks; the three formerly duplicated gesture state machines are gone.
 
 The legacy family-page builders remain unmounted migration scaffolds while
 their specialized controls are moved into contribution factories. They are not

@@ -107,6 +107,12 @@ public sealed class WorkspaceRegistry
             (DackWorkspaceId.Logic, "overhead-missions", "Objectives / Waves / Escort / Defense", 10),
             (DackWorkspaceId.Effects, "overhead-effects", "Weapons / Engines / Impacts", 10),
             (DackWorkspaceId.Understand, "overhead-analysis", "Navigation / Regions / Cover", 10));
+        RegisterFamily(registry, "reassembly",
+            (DackWorkspaceId.Overview, "screen-puzzle-preset", "Tile Swap / Sliding Numbers / Grid", 10),
+            (DackWorkspaceId.World, "screen-slices", "Native Screen Slices / Slots / Shapes", 10),
+            (DackWorkspaceId.Logic, "screen-puzzle-rules", "Moves / Completion / Shuffle", 10),
+            (DackWorkspaceId.Effects, "placement-effects", "Glow / Glitter / Explosions / Lasers", 10),
+            (DackWorkspaceId.Understand, "screen-puzzle-analysis", "Source Bounds / Slice Registration", 10));
         return registry;
     }
 

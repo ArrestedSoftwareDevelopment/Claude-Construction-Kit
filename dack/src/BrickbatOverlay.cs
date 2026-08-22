@@ -12,6 +12,8 @@ public partial class BrickbatOverlay : Control
     private readonly List<BrickbatTarget> _bricks = [];
     private readonly List<Vector2> _ballPositions = [];
     private readonly List<Vector2> _ballVelocities = [];
+    private readonly List<float> _ballCurveSeconds = [];
+    private readonly List<float> _ballCurveRates = [];
     private readonly PsychedelicEffects _effects = new();
     private readonly List<string> _recentDestroyedWords = [];
     private BrickbatHudView _hud = null!;
@@ -28,6 +30,9 @@ public partial class BrickbatOverlay : Control
     private double _laserDelaySeconds = -1;
     private double _multiballCooldownSeconds;
     private double _debrisSweepSeconds;
+    private double _deadlineExtensionSeconds;
+    private double _wideMarginsSeconds;
+    private int _curvedReturnsRemaining;
     private string? _destructionTranscriptPath;
     private int _destructionSequence;
     private DateTime _roundStartedUtc;
@@ -104,6 +109,8 @@ public partial class BrickbatOverlay : Control
         DrawDeadZoneCover();
         DrawRect(_paddle, new Color("#202A34"), true);
         DrawRect(_paddle, new Color("#F7F5EF"), false, 2f);
+        DrawSemanticTargets();
+        DrawDeadlineGate();
 
         if (_laserFlashSeconds > 0 && Playfield is not null)
         {
@@ -186,11 +193,14 @@ public partial class BrickbatOverlay : Control
 
                 _bricks.Add(new BrickbatTarget(actorBounds.Grow(-Mathf.Min(actorBounds.Size.X, actorBounds.Size.Y) * 0.12f), false, actor, actor.ActorName, "actor", null));
             }
+            ClassifySemanticTargets();
         }
 
         Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
         _ballPositions.Clear();
         _ballVelocities.Clear();
+        _ballCurveSeconds.Clear();
+        _ballCurveRates.Clear();
         _reserveBalls = 3;
         LaunchReserveBall(bounds);
 
@@ -203,6 +213,9 @@ public partial class BrickbatOverlay : Control
         _laserDelaySeconds = -1;
         _multiballCooldownSeconds = 0;
         _debrisSweepSeconds = 0;
+        _deadlineExtensionSeconds = 0;
+        _wideMarginsSeconds = 0;
+        _curvedReturnsRemaining = 0;
         UpdatePaddle();
         _initialized = true;
         RefreshHud();
@@ -220,13 +233,13 @@ public partial class BrickbatOverlay : Control
         Rect2 bounds = Playfield?.PlayBounds ?? new Rect2(Vector2.Zero, Size);
         if (SidePaddle)
         {
-            float height = 96f;
+            float height = _wideMarginsSeconds > 0 ? 150f : 96f;
             float y = Mathf.Clamp(mouse.Y - height * 0.5f, bounds.Position.Y + 40f, Mathf.Max(bounds.Position.Y + 40f, bounds.End.Y - height - 12f));
             _paddle = new Rect2(bounds.End.X - 32f, y, 12f, height);
         }
         else
         {
-            float width = 120f;
+            float width = _wideMarginsSeconds > 0 ? 186f : 120f;
             float x = Mathf.Clamp(mouse.X - width * 0.5f, bounds.Position.X + 12f, Mathf.Max(bounds.Position.X + 12f, bounds.End.X - width - 12f));
             _paddle = new Rect2(x, bounds.End.Y - 36f, width, 12f);
         }
@@ -245,8 +258,13 @@ public partial class BrickbatOverlay : Control
         for (int ballIndex = _ballPositions.Count - 1; ballIndex >= 0; ballIndex--)
         {
             Vector2 previousBallPosition = _ballPositions[ballIndex];
-            Vector2 ballPosition = previousBallPosition + _ballVelocities[ballIndex] * delta;
             Vector2 ballVelocity = _ballVelocities[ballIndex];
+            if (_ballCurveSeconds[ballIndex] > 0f)
+            {
+                ballVelocity = ballVelocity.Rotated(_ballCurveRates[ballIndex] * delta);
+                _ballCurveSeconds[ballIndex] = Mathf.Max(0f, _ballCurveSeconds[ballIndex] - delta);
+            }
+            Vector2 ballPosition = previousBallPosition + ballVelocity * delta;
 
             if (ballPosition.X <= bounds.Position.X + 5f)
             {
@@ -265,6 +283,22 @@ public partial class BrickbatOverlay : Control
                 ballVelocity.Y = -Mathf.Abs(ballVelocity.Y);
             }
 
+            if (_deadlineExtensionSeconds > 0)
+            {
+                if (SidePaddle && ballPosition.X >= bounds.End.X - 5f)
+                {
+                    ballPosition.X = bounds.End.X - 5f;
+                    ballVelocity.X = -Mathf.Abs(ballVelocity.X);
+                    _effects.PaddleSpark(ballPosition);
+                }
+                else if (!SidePaddle && ballPosition.Y >= bounds.End.Y - 5f)
+                {
+                    ballPosition.Y = bounds.End.Y - 5f;
+                    ballVelocity.Y = -Mathf.Abs(ballVelocity.Y);
+                    _effects.PaddleSpark(ballPosition);
+                }
+            }
+
             if (ballPosition.Y <= bounds.Position.Y + 5f)
             {
                 ballPosition.Y = bounds.Position.Y + 5f;
@@ -281,6 +315,7 @@ public partial class BrickbatOverlay : Control
             if (ball.Intersects(_paddle, true))
             {
                 BounceFromPaddle(ref ballPosition, ref ballVelocity);
+                ArmCurvedReturn(ballIndex, ballVelocity);
                 _effects.PaddleSpark(ballPosition);
                 RequestSound("brickbat-paddle");
                 ApplyBallSpeedTiers();
@@ -369,7 +404,8 @@ public partial class BrickbatOverlay : Control
                 ? "brickbat-word-break"
                 : "brickbat-text-hit");
 
-        if (_hits % _bonusEvery == 0)
+        bool semanticBonus = TriggerSemanticPowerup(brick.Powerup, hitPosition);
+        if (!semanticBonus && _hits % _bonusEvery == 0)
             TriggerBonus(hitPosition);
     }
 
@@ -394,6 +430,113 @@ public partial class BrickbatOverlay : Control
         }
     }
 
+    private void ClassifySemanticTargets()
+    {
+        for (int i = 0; i < _bricks.Count; i++)
+        {
+            BrickbatTarget target = _bricks[i];
+            BrickbatSemanticPowerup powerup = BrickbatSemanticPowerups.Resolve(TryGetTargetLabel(target));
+            if (powerup.Kind != BrickbatPowerupKind.None)
+                _bricks[i] = target with { Powerup = powerup };
+        }
+    }
+
+    private bool TriggerSemanticPowerup(BrickbatSemanticPowerup powerup, Vector2 position)
+    {
+        if (powerup.Kind == BrickbatPowerupKind.None)
+            return false;
+
+        switch (powerup.Kind)
+        {
+            case BrickbatPowerupKind.Duplicate:
+                if (SpawnMultiball())
+                {
+                    _multiballCooldownSeconds = 30;
+                    _effects.Multiball(position);
+                }
+                else
+                {
+                    ArmLaser(position);
+                }
+                break;
+            case BrickbatPowerupKind.Redact:
+                ArmLaser(position);
+                break;
+            case BrickbatPowerupKind.DeadlineExtension:
+                _deadlineExtensionSeconds = Math.Max(_deadlineExtensionSeconds, 12d);
+                break;
+            case BrickbatPowerupKind.ReturnArc:
+                _curvedReturnsRemaining = Math.Max(_curvedReturnsRemaining, 6);
+                break;
+            case BrickbatPowerupKind.WideMargins:
+                _wideMarginsSeconds = Math.Max(_wideMarginsSeconds, 15d);
+                UpdatePaddle();
+                break;
+        }
+
+        Color color = PowerupColor(powerup.Kind);
+        _effects.NeonText(powerup.DisplayName, position + new Vector2(0, -18f), color, 1.4f, 1.6f);
+        _effects.ImpactBurst(position, color, 1.5f);
+        RequestSound("power-up");
+        return true;
+    }
+
+    private void ArmCurvedReturn(int ballIndex, Vector2 velocity)
+    {
+        if (_curvedReturnsRemaining <= 0
+            || ballIndex < 0
+            || ballIndex >= _ballCurveSeconds.Count)
+            return;
+
+        float tangent = SidePaddle ? velocity.Y : velocity.X;
+        _ballCurveSeconds[ballIndex] = 0.95f;
+        _ballCurveRates[ballIndex] = tangent >= 0f ? 0.82f : -0.82f;
+        _curvedReturnsRemaining--;
+        _effects.NeonText("CURVED RETURN", _paddle.GetCenter(), PowerupColor(BrickbatPowerupKind.ReturnArc), 1.05f, 0.9f);
+    }
+
+    private void DrawSemanticTargets()
+    {
+        foreach (BrickbatTarget target in _bricks)
+        {
+            if (target.Powerup.Kind == BrickbatPowerupKind.None)
+                continue;
+            Color color = PowerupColor(target.Powerup.Kind);
+            DrawRect(target.Bounds.Grow(2f), new Color(color, 0.13f), true);
+            DrawRect(target.Bounds.Grow(2f), new Color(color, 0.78f), false, 1.5f);
+        }
+    }
+
+    private void DrawDeadlineGate()
+    {
+        if (_deadlineExtensionSeconds <= 0 || Playfield is null)
+            return;
+        Rect2 bounds = Playfield.PlayBounds;
+        Color glow = PowerupColor(BrickbatPowerupKind.DeadlineExtension);
+        if (SidePaddle)
+        {
+            float x = bounds.End.X - 5f;
+            DrawLine(new Vector2(x, bounds.Position.Y), new Vector2(x, bounds.End.Y), new Color(glow, 0.26f), 11f);
+            DrawLine(new Vector2(x, bounds.Position.Y), new Vector2(x, bounds.End.Y), new Color(glow, 0.92f), 2f);
+        }
+        else
+        {
+            float y = bounds.End.Y - 5f;
+            DrawLine(new Vector2(bounds.Position.X, y), new Vector2(bounds.End.X, y), new Color(glow, 0.26f), 11f);
+            DrawLine(new Vector2(bounds.Position.X, y), new Vector2(bounds.End.X, y), new Color(glow, 0.92f), 2f);
+        }
+    }
+
+    private static Color PowerupColor(BrickbatPowerupKind kind) => kind switch
+    {
+        BrickbatPowerupKind.Duplicate => new Color("#5CB8FF"),
+        BrickbatPowerupKind.Redact => new Color("#FF2BD6"),
+        BrickbatPowerupKind.DeadlineExtension => new Color("#F4C95D"),
+        BrickbatPowerupKind.ReturnArc => new Color("#9D7BFF"),
+        BrickbatPowerupKind.WideMargins => new Color("#5CB8A7"),
+        _ => Colors.White
+    };
+
     private void ArmLaser(Vector2 position)
     {
         _laserDelaySeconds = _random.RandfRange(0.45f, 1.25f);
@@ -415,6 +558,8 @@ public partial class BrickbatOverlay : Control
             Vector2 velocity = _ballVelocities[i].Rotated(i % 2 == 0 ? 0.35f : -0.35f);
             _ballPositions.Add(_ballPositions[i] + new Vector2(8f, -8f));
             _ballVelocities.Add(velocity);
+            _ballCurveSeconds.Add(0f);
+            _ballCurveRates.Add(0f);
         }
 
         ApplyBallSpeedTiers();
@@ -425,6 +570,8 @@ public partial class BrickbatOverlay : Control
     {
         _ballPositions.RemoveAt(index);
         _ballVelocities.RemoveAt(index);
+        _ballCurveSeconds.RemoveAt(index);
+        _ballCurveRates.RemoveAt(index);
         RequestSound("brickbat-ball-lost");
     }
 
@@ -432,6 +579,8 @@ public partial class BrickbatOverlay : Control
     {
         _laserFlashSeconds = Mathf.Max(0, _laserFlashSeconds - delta);
         _multiballCooldownSeconds = Mathf.Max(0, _multiballCooldownSeconds - delta);
+        _deadlineExtensionSeconds = Mathf.Max(0, _deadlineExtensionSeconds - delta);
+        _wideMarginsSeconds = Mathf.Max(0, _wideMarginsSeconds - delta);
         if (_laserDelaySeconds > 0)
         {
             _laserDelaySeconds -= delta;
@@ -453,6 +602,9 @@ public partial class BrickbatOverlay : Control
         string ocrStatus = _recentDestroyedWords.Count >= 10
             ? "WORD CACHE READY"
             : Playfield?.Ocr.StatusText ?? "OCR OFF";
+        string activePowerup = ActivePowerupStatus();
+        if (!string.IsNullOrEmpty(activePowerup))
+            ocrStatus = activePowerup;
         _hud.ApplyTelemetry(new BrickbatHudTelemetry(
             _score,
             _hits,
@@ -684,6 +836,8 @@ public partial class BrickbatOverlay : Control
             _ballPositions.Add(new Vector2(_random.RandfRange(bounds.Position.X + 90f, bounds.End.X - 90f), bounds.End.Y - _random.RandfRange(86f, 148f)));
             _ballVelocities.Add(new Vector2(spread, -1f).Normalized() * 385f);
         }
+        _ballCurveSeconds.Add(0f);
+        _ballCurveRates.Add(0f);
 
         _reserveBalls--;
         ApplyBallSpeedTiers();
@@ -712,7 +866,10 @@ public partial class BrickbatOverlay : Control
         // The rolling poem is Brickbat's only speculative OCR consumer today.
         // Once its semantic window is full, stop background recognition; exact
         // cached labels continue to resolve at impact with no additional work.
-        if (Playfield is null || _bricks.Count == 0 || _recentDestroyedWords.Count >= 10)
+        if (Playfield is null
+            || !Playfield.BackgroundOcrEnabled
+            || _bricks.Count == 0
+            || _recentDestroyedWords.Count >= 10)
             return;
 
         for (int queued = 0; queued < 2; queued++)
@@ -932,6 +1089,19 @@ public partial class BrickbatOverlay : Control
         _effects.RoundBanner(Playfield.PlayBounds.GetCenter(), message, color);
     }
 
+    private string ActivePowerupStatus()
+    {
+        if (_deadlineExtensionSeconds > 0)
+            return $"DEADLINE +{Mathf.CeilToInt((float)_deadlineExtensionSeconds)}s";
+        if (_curvedReturnsRemaining > 0)
+            return $"CURVED RETURNS {_curvedReturnsRemaining}";
+        if (_wideMarginsSeconds > 0)
+            return $"WIDE MARGINS {Mathf.CeilToInt((float)_wideMarginsSeconds)}s";
+        if (_laserDelaySeconds > 0)
+            return $"REDACTION BEAM {_laserStrength}/10";
+        return "";
+    }
+
     private void RequestSound(string key)
     {
         SoundRequested?.Invoke(key);
@@ -950,6 +1120,13 @@ public partial class BrickbatOverlay : Control
 
     private static Vector2 HudSize => new(224, 218);
 
-    private readonly record struct BrickbatTarget(Rect2 Bounds, bool CanOcr, ActorView? Actor, string? Label, string Kind, string? RegionId);
+    private readonly record struct BrickbatTarget(
+        Rect2 Bounds,
+        bool CanOcr,
+        ActorView? Actor,
+        string? Label,
+        string Kind,
+        string? RegionId,
+        BrickbatSemanticPowerup Powerup = default);
     private readonly record struct TargetLabelResolution(string? Label, string Source);
 }

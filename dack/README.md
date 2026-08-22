@@ -2,7 +2,7 @@
 
 DACK turns a safe clone of an ordinary Windows screen or document into a construction-kit playfield. This Godot/.NET project is the active proof and stabilization workspace.
 
-**Prototype baseline:** August 2026. Platformer, Brickbat, Pinball, Overhead, the eight-workspace Editor shell, actor/world outliners, actor/object shelves, animation editing, OCR-assisted word effects, live desktop semantics, combat, sound, direct handles, and RAD level save/load are present at proof depth. The next engineering milestone is completing session/command extraction and optimization, not a larger pile of one-off controls.
+**Prototype baseline:** August 2026. Platformer, Brickbat, Pinball, Overhead, Reassembly screen puzzles, the eight-workspace Editor shell, actor/world outliners, actor/object shelves, animation editing, OCR-assisted word effects, live desktop semantics, combat, sound, direct handles, and RAD level save/load are present at proof depth. The next engineering milestone is completing session/command extraction and optimization, not a larger pile of one-off controls.
 
 ## Documentation
 
@@ -87,7 +87,7 @@ At cold launch, DACK shows only a translucent logo and the `Ctrl+Alt+B` show/hid
 
 The Editor now has eight stable task tabs: **Overview, Player, Actors, World,
 Logic, Effects, Assets, Understand**. The family/preset pull-down filters what
-each workspace contributes for Platformer, Brickbat, Pinball, or Overhead; it no
+each workspace contributes for Platformer, Brickbat, Pinball, Overhead, or Reassembly; it no
 longer replaces the top-level navigation. The Inspector remains docked beside
 every workspace. Actors and placed World objects have outliners for selecting
 overlapping or invisible instances by stable ID. Sprite Studio is presented
@@ -128,6 +128,15 @@ Pinball plows through document letters by default. Bounce remains an authored ob
 
 - Move with **WASD** or the arrow keys.
 - The current pass is a movement/actor-library seed, not yet a complete combat builder.
+
+### Reassembly
+
+- Choose **Tile Swap**, **Sliding Numbers**, or **Jigsaw** from the Reassembly contribution in Overview.
+- Select 3x3, 4x3, or 4x4; press **P** to play and **R** to reshuffle.
+- Tile Swap exchanges two clicked screen pieces. Sliding Numbers moves only a piece adjacent to the vacancy.
+- Jigsaw pieces have deterministic complementary tabs/sockets; drag them home and correctly placed pieces snap and lock.
+- Correct slots trigger reusable shape-bound glow, glitter, explosion, and laser-trace effects.
+- The captured working clone is sliced at native resolution; prior cross-playset damage remains visible.
 
 ## Build/Edit Interaction
 
@@ -177,7 +186,7 @@ The full Sprite Studio is transitional UI. The product target is a responsive, h
 | Editor | Cockpit tabs, contextual pages, shelves, cards, movable right-click Inspector, Understand seed, handles, F6 edit/play split that preserves the active playset |
 | Actors | Stickmen, Dungeon Runner, Knight, Sunny Dragon, TGC characters including Green Snake, shooter/fleet seeds |
 | Animation | Source-aware import proofs, editable labels/sequences, preview, strobe, ping-pong, save/load |
-| OCR/Word Sense | Optional lazy local command-line Tesseract proof with geometry-only fallbacks |
+| OCR/Word Sense | Cached local Tesseract TSV import with Fast/Balanced/Thorough quality profiles; optional lazy gameplay OCR remains experimental |
 | Persistence | RAD JSON level and animation-manifest save/load |
 | Audio/effects | Live semantic sound routing, 18-card/50-source Kenney CC0 shelf with pooled random-no-repeat playback and legacy fallbacks, projectile/explosion profiles, comic text and psychedelic effects |
 | Multi-monitor | Monitor enumeration and move-window primitive; coordinated windows are not implemented, and the required target is one simulation with multiple bound views |

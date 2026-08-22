@@ -69,6 +69,10 @@ Each fixture should produce one immutable, versioned `AnalysisRevision` with the
 - Toolbar buttons, tabs, scrollbars, and chart legends are icon/control candidates, not paragraph text.
 - Gridlines can be faint and still form a rectangular grid model without becoming solid terrain.
 - Merged header bands, chart bars, table rows, and colored cells receive separate bounds.
+- For the planned Gantt Brickbat fixture, each accepted colored schedule bar is
+  one parent visual object with non-overlapping, grid-aligned invisible target
+  segments. Segment coverage must remain inside the bar mask; legend swatches,
+  labels, gridlines, selection fills, and blank cells produce zero targets.
 - Light or colored text is included in ink masks and OCR candidates.
 - The detector reports background zones per region; a single global white/gray assumption is invalid.
 
@@ -126,6 +130,12 @@ Golden records should be versioned by analysis algorithm. A detector improvement
 ### Executable RAD audit
 
 The Godot RAD now includes a read-only developer audit using the production `SnapshotAnalyzer`. Run the project with the user argument `--audit-snapshot-fixtures`; it inventories every PNG in this directory plus the active root RAD screenshot and reports native dimensions, glyph/word/line/anchor counts, foreground coverage, wall time, and coarse anomaly flags. The switch is dormant during ordinary startup and never packages the raw fixture vault.
+
+Append `--ocr-profile=Fast`, `--ocr-profile=Balanced`, or
+`--ocr-profile=Thorough` to compare the profile-specific cache and recovery
+behavior. The August 22 primary-fixture comparison registered 649, 654, and 658
+words respectively, with no duplicate faces; the full Balanced run passed all
+29 available PNG fixtures.
 
 The first `snapshot-regions-1` run on 2026-08-09 exposed and then prevented a severe grouping regression: spreadsheet grids, window borders, and panels had joined otherwise unrelated rows into page-height foreground bands, leaving all eight fixtures with zero text regions. Text grouping now begins from bounded connected components, so long grids/rules remain structural evidence without swallowing nearby type.
 

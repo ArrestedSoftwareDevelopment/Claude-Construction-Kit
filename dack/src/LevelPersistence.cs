@@ -2,7 +2,9 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Dack;
 
@@ -40,6 +42,7 @@ public sealed class DackLevelManifest
     public float actorSizeMultiplier { get; set; }
     public float textUnitPixels { get; set; }
     public List<LevelWorldObject> worldObjects { get; set; } = [];
+    public List<LevelActorInstance> actorInstances { get; set; } = [];
     public List<LevelActor> actors { get; set; } = [];
     public List<LevelEnemySpawnBinding> enemySpawnBindings { get; set; } = [];
 }
@@ -72,51 +75,6 @@ public sealed class LevelWorldObject
     public bool useCustomTint { get; set; }
     public string tint { get; set; } = "";
     public float opacity { get; set; }
-
-    public static LevelWorldObject FromWorldObject(WorldObject worldObject)
-        => new()
-        {
-            instanceId = worldObject.InstanceId,
-            kind = worldObject.Kind.ToString(),
-            markerRole = worldObject.MarkerRole.ToString(),
-            startX = worldObject.Start.X,
-            startY = worldObject.Start.Y,
-            endX = worldObject.End.X,
-            endY = worldObject.End.Y,
-            thicknessUnits = worldObject.ThicknessUnits,
-            speedUnits = worldObject.SpeedUnits,
-            phase = worldObject.Phase,
-            rangeUnits = worldObject.RangeUnits,
-            visibleInPlay = worldObject.VisibleInPlay,
-            useCustomTint = worldObject.UseCustomTint,
-            tint = worldObject.Tint.ToHtml(false),
-            opacity = worldObject.Opacity
-        };
-
-    public WorldObject ToWorldObject()
-    {
-        WorldObjectKind parsedKind = Enum.TryParse(kind, out WorldObjectKind worldObjectKind)
-            ? worldObjectKind
-            : WorldObjectKind.Platform;
-        MarkerRole parsedRole = Enum.TryParse(markerRole, out MarkerRole role)
-            ? role
-            : MarkerRole.None;
-        Color parsedTint = string.IsNullOrWhiteSpace(tint) ? default : new Color("#" + tint);
-        WorldObject restored = new(
-            parsedKind,
-            new Vector2(startX, startY),
-            new Vector2(endX, endY),
-            thicknessUnits,
-            speedUnits,
-            phase,
-            rangeUnits,
-            parsedRole,
-            visibleInPlay,
-            useCustomTint,
-            parsedTint,
-            opacity);
-        return string.IsNullOrWhiteSpace(instanceId) ? restored : restored with { InstanceId = instanceId };
-    }
 }
 
 public sealed class LevelActor
@@ -190,7 +148,11 @@ public sealed class LevelActor
 
 public static class DackLevelCodec
 {
-    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
 
     public static string Serialize(DackLevelManifest manifest)
     {
@@ -206,8 +168,13 @@ public static class DackLevelCodec
             if (manifest is null)
                 throw new InvalidDataException("Level data was empty.");
             manifest.worldObjects ??= [];
+            manifest.actorInstances ??= [];
             manifest.actors ??= [];
             manifest.enemySpawnBindings ??= [];
+            if (manifest.actorInstances.Count > 0)
+                manifest.actors = manifest.actorInstances.Select(instance => instance.ToResolved()).ToList();
+            else if (manifest.actors.Count > 0)
+                manifest.actorInstances = manifest.actors.Select(LevelActorInstance.FromResolved).ToList();
             Validate(manifest);
             error = "";
             return true;
@@ -229,6 +196,8 @@ public static class DackLevelCodec
         try
         {
             File.WriteAllText(temporaryPath, Serialize(manifest));
+            if (File.Exists(path))
+                File.Copy(path, BackupPath(path), true);
             File.Move(temporaryPath, path, true);
         }
         finally
@@ -240,10 +209,44 @@ public static class DackLevelCodec
 
     public static bool TryLoad(string path, out DackLevelManifest? manifest, out string error)
     {
+        string backupPath = BackupPath(path);
+        if (!File.Exists(path))
+        {
+            if (TryLoadCandidate(backupPath, out manifest, out string backupError))
+            {
+                error = "Primary level file is missing; opened the last-known-good backup.";
+                return true;
+            }
+            manifest = null;
+            error = File.Exists(backupPath)
+                ? $"Level file does not exist, and its backup is invalid: {backupError}"
+                : "Level file does not exist.";
+            return false;
+        }
+
+        if (TryLoadCandidate(path, out manifest, out error))
+            return true;
+
+        string primaryError = error;
+        if (TryLoadCandidate(backupPath, out manifest, out string backupFailure))
+        {
+            error = $"Primary level was invalid ({primaryError}); opened the last-known-good backup.";
+            return true;
+        }
+
+        manifest = null;
+        error = File.Exists(backupPath)
+            ? $"Primary level was invalid ({primaryError}); backup was also invalid ({backupFailure})."
+            : primaryError;
+        return false;
+    }
+
+    private static bool TryLoadCandidate(string path, out DackLevelManifest? manifest, out string error)
+    {
         if (!File.Exists(path))
         {
             manifest = null;
-            error = "Level file does not exist.";
+            error = "Candidate file does not exist.";
             return false;
         }
         try
@@ -257,6 +260,8 @@ public static class DackLevelCodec
             return false;
         }
     }
+
+    private static string BackupPath(string path) => path + ".bak";
 
     private static void Validate(DackLevelManifest manifest)
     {

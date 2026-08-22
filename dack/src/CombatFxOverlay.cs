@@ -10,6 +10,15 @@ public partial class CombatFxOverlay : Control
     private readonly Texture2D? _legacyEnemyDeath = LoadPng("res://assets/project/effects/legacy-enemy-death.png");
     private EffectVisual[] _impactEffects = [];
 
+    public CombatFxOverlay()
+    {
+        Name = "CombatFxOverlay";
+        // This is a draw-only layer above actors and editor chrome. Allowing
+        // the default Stop filter here makes the transparent full-screen rect
+        // swallow Cockpit tabs and playfield manipulation.
+        MouseFilter = MouseFilterEnum.Ignore;
+    }
+
     public void SetImpactEffects(IReadOnlyList<EffectVisual> effects)
     {
         if (effects.Count == 0)

@@ -296,6 +296,8 @@ The current proof of concept already points to this split: Brickbat erases text 
 
 ```json
 {
+  "importProfile": "Balanced",
+  "preprocessingPasses": ["native-color", "selective-high-contrast"],
   "words": [
     {
       "id": "word-0042",
@@ -310,6 +312,11 @@ The current proof of concept already points to this split: Brickbat erases text 
   ]
 }
 ```
+
+`Fast`, `Balanced`, and `Thorough` describe bounded authoring-time work, not a
+runtime dependency. Profile, provider version, preprocessing passes, crop/scale
+transforms, and cache revision are rebuild metadata; accepted native-coordinate
+word identities remain the gameplay contract.
 
 This lets a level ship with already-read words. End users do not need OCR installed for the authored level to play with word bonuses, word-goals, literary score tickers, or semantic hazards. OCR remains useful when the player captures new local material or the creator re-snapshots a changed source.
 
@@ -495,6 +502,12 @@ Current RAD `dacklevel` pass:
 - The prototype writes `dack/levels/rad-test.dacklevel.json`.
 - This is a deliberately small local test slot and migration fixture, not a competing format or the final package directory structure.
 - It saves placed world objects, Start/Checkpoint/Goal markers, object attributes, visible actors/enemies, actor names, coarse animation source IDs, text scale, actor scale, playset mode, platformer mode, and gameplay toggles.
+- Actor persistence is now transitional but deterministic. `actorInstances` is
+  the canonical source-linked representation (`entityId`, `baseCardId`, pinned
+  base version, placement, and sparse overrides). The resolved expanded
+  `actors` list is written alongside it only for RAD v1 scene-adapter
+  compatibility. Readers prefer `actorInstances`; older files containing only
+  `actors` are upgraded in memory. Loading never rewrites the user's level.
 - Loading a level returns to Editor Mode by default. Entering Play Mode is an explicit test action that honors the Start Point, hides editor-only markers, clears transient shots, resets the player, and allows enemy collision/projectile rules to run.
 - It does not yet package the frozen Snapshot Baseline, Intake Recipe, Analysis Revision/OCR cache, or named Variant data. That migration is the R2/R5 persistence work in the Optimization Plan, not an extension of the RAD JSON schema by accretion.
 - Actor animation source IDs are currently pragmatic (`stickman-v0.1`, `tgc-player`, `sunny-dragon-fly`) and must become stable, versioned library asset IDs before hub publishing.

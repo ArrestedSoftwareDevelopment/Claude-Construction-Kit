@@ -131,6 +131,43 @@ Rules:
 - Replacing a card preserves compatible instance overrides, reports incompatible ones, and never silently discards authored values.
 - A fully detached/forked card receives a new stable ID and may retain `derivedFromId` for provenance.
 
+### Enemy variants and bounded cloning
+
+Renaming or retuning a placed enemy creates a source-linked **variant**, not a
+new copy of its sprite sheet, animation frames, sounds, or ingredient Cards. A
+roaming Blue Guard changed to `Track Player`, for example, keeps the Blue Guard
+definition as its base and stores only the changed name, behavior, placement,
+appearance, combat values, and slot bindings as a sparse instance patch.
+
+- The Inspector labels the base Card/source and distinguishes inherited fields
+  from overridden fields. `Reset to Card` removes an override.
+- **Duplicate Instance** creates another source-linked variant. **Fork Card** is
+  the separate, explicit operation for creating a reusable project-owned
+  definition or independent editable art.
+- The enemy Inspector includes a mutually exclusive **Make Primary for New
+  Placements** checkbox. Selecting it records this variant as the preferred
+  recipe for its source Card in the current project/level scope. Future Blue
+  Guard placements and new Spawn Point bindings begin from that variant's
+  resolved overrides; existing placed guards and active runtime copies do not
+  change. Selecting another Blue Guard variant transfers primary status, and
+  clearing the choice restores the shipped/project Card default.
+- Making a variant primary never edits a built-in or third-party definition and
+  never duplicates its art. The preference stores the primary variant's stable
+  ID plus source Card/version. If that variant is deleted, missing, or no longer
+  compatible, DACK visibly falls back to the source Card and offers repair.
+- Initial authoring allows at most **five derived enemy variants per source Card
+  in a level**, in addition to the base placement. Spawners may create bounded
+  runtime copies from one variant; those copies do not consume variant slots and
+  never become authored instances.
+- RAD v1 now serializes `actorInstances` as `baseCardId`/version, placement, and
+  a sparse override patch. It temporarily writes the resolved expanded `actors`
+  projection beside it so existing scene/load code remains compatible during
+  extraction. On read, `actorInstances` is authoritative when present; older
+  files containing only `actors` are upgraded in memory without rewriting the
+  file. The expanded DTO is a compatibility adapter, not the canonical schema.
+- The limit is a product guardrail, validated by the Inspector and level schema,
+  not an invitation to silently delete or merge imported legacy content.
+
 ### Composition slots, dependency safety, and version pins
 
 A composite card owns typed, stable composition slots. A slot's `slotId` is independent of its display label, shelf position, and current ingredient. Examples include `visual.body`, `animation.primary`, `behavior.movement`, `weapon.primary`, `projectile.primary`, `effect.impact`, `effect.death`, and `audio.fire`. Renaming "Primary Shot" or reordering a shelf therefore cannot break bindings or misapply an override.
@@ -588,7 +625,9 @@ This is not yet the complete model above:
 
 - actor/world-object data is still represented by prototype fields and switch-based UI rather than one versioned component schema;
 - **Fork Card** is an early sprite/model detachment and does not yet create the complete persisted project-owned definition/dependency graph described here;
-- **Apply to Definition**, **Reset to Card**, **Open Definition**, inherited/overridden field indicators, affected-instance counts, and `editorLocked` enforcement are not implemented;
+- **Apply to Definition**, **Reset to Card**, **Open Definition**, **Make Primary
+  for New Placements**, inherited/overridden field indicators,
+  affected-instance counts, and `editorLocked` enforcement are not implemented;
 - stable composition `slotId` values, exact dependency version pins, cycle detection, placeholder repair, and schema migration are not implemented in RAD persistence;
 - `Visible in play`, opacity, collision flags, and editor-only markers exist, but the distinct stealth state machine, reveal rules, targeting/damage policies, tells, and accessible cues are planned rather than present;
 - the full presentation-mode distinction (invisible-active versus editor-only versus disabled), source-binding editor, material/collision profiles, per-actor text capability set, and sprite/text/graphic/hybrid presentation control remain incomplete.

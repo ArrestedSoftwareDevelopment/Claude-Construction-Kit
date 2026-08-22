@@ -66,7 +66,13 @@ public static class IntakeRecipeStore
             }
             if (guides.Count == 0)
                 return false;
-            recipe = new IntakeRecipe(document.id, snapshotId, Math.Max(2, document.version), guides);
+            OcrImportProfile profile = Enum.TryParse(document.ocrProfile, true, out OcrImportProfile parsedProfile)
+                ? parsedProfile
+                : OcrImportProfile.Balanced;
+            recipe = new IntakeRecipe(document.id, snapshotId, Math.Max(2, document.version), guides)
+            {
+                OcrProfile = profile
+            };
             return true;
         }
         catch (JsonException)
@@ -79,7 +85,11 @@ public static class IntakeRecipeStore
         }
     }
 
-    public static bool Save(string snapshotId, Rect2I applicationBoundary, IReadOnlyList<IntakeRegionGuide> words)
+    public static bool Save(
+        string snapshotId,
+        Rect2I applicationBoundary,
+        IReadOnlyList<IntakeRegionGuide> words,
+        OcrImportProfile ocrProfile = OcrImportProfile.Balanced)
     {
         try
         {
@@ -89,7 +99,8 @@ public static class IntakeRecipeStore
             {
                 id = $"intake-{snapshotId}-creator",
                 snapshotId = snapshotId,
-                version = 3,
+                version = 4,
+                ocrProfile = ocrProfile.ToString(),
                 applicationBoundary = new IntakeBoundaryDocument
                 {
                     x = applicationBoundary.Position.X,
@@ -133,7 +144,8 @@ public static class IntakeRecipeStore
     {
         public string id { get; set; } = "";
         public string snapshotId { get; set; } = "";
-        public int version { get; set; } = 3;
+        public int version { get; set; } = 4;
+        public string ocrProfile { get; set; } = OcrImportProfile.Balanced.ToString();
         public IntakeBoundaryDocument? applicationBoundary { get; set; }
         public List<IntakeWordDocument>? words { get; set; } = [];
     }

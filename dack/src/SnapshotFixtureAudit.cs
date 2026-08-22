@@ -16,6 +16,7 @@ namespace Dack;
 public static class SnapshotFixtureAudit
 {
     public const string CommandLineSwitch = "--audit-snapshot-fixtures";
+    public const string OcrProfileSwitch = "--ocr-profile=";
     private const string FixtureResourcePath = "res://../raw base assets/Test Screenshots and Text files";
 
     public static bool IsRequested()
@@ -30,9 +31,16 @@ public static class SnapshotFixtureAudit
             return;
         }
 
-        string? requestedFixture = OS.GetCmdlineUserArgs()
+        string[] userArguments = OS.GetCmdlineUserArgs();
+        string? requestedFixture = userArguments
             .FirstOrDefault(argument => argument.StartsWith(CommandLineSwitch + "=", StringComparison.OrdinalIgnoreCase))?
             [(CommandLineSwitch.Length + 1)..];
+        string? profileArgument = userArguments
+            .FirstOrDefault(argument => argument.StartsWith(OcrProfileSwitch, StringComparison.OrdinalIgnoreCase))?
+            [OcrProfileSwitch.Length..];
+        OcrImportProfile profile = Enum.TryParse(profileArgument, true, out OcrImportProfile parsedProfile)
+            ? parsedProfile
+            : OcrImportProfile.Balanced;
         string[] imagePaths = Directory.GetFiles(directory, "*.png", SearchOption.AllDirectories)
             .Concat(new[] { ProjectSettings.GlobalizePath("res://../Screenshot 2026-07-26 174658.png") })
             .Where(File.Exists)
@@ -42,7 +50,7 @@ public static class SnapshotFixtureAudit
                 || path.Contains(requestedFixture, StringComparison.OrdinalIgnoreCase))
             .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        GD.Print($"SNAPSHOT FIXTURE AUDIT: {imagePaths.Length} PNG fixtures from {directory}");
+        GD.Print($"SNAPSHOT FIXTURE AUDIT: {imagePaths.Length} PNG fixtures from {directory} | OCR {profile}");
 
         int passed = 0;
         Stopwatch suite = Stopwatch.StartNew();
@@ -50,7 +58,7 @@ public static class SnapshotFixtureAudit
         {
             try
             {
-                SnapshotFixtureResult result = Analyze(imagePath);
+                SnapshotFixtureResult result = Analyze(imagePath, profile);
                 passed++;
                 GD.Print(result.ToLogLine());
             }
@@ -64,7 +72,7 @@ public static class SnapshotFixtureAudit
         GD.Print($"SNAPSHOT FIXTURE AUDIT COMPLETE: {passed}/{imagePaths.Length} analyzed in {suite.Elapsed.TotalSeconds:0.00}s");
     }
 
-    private static SnapshotFixtureResult Analyze(string imagePath)
+    private static SnapshotFixtureResult Analyze(string imagePath, OcrImportProfile ocrProfile)
     {
         Stopwatch timer = Stopwatch.StartNew();
         Image image = Image.LoadFromFile(imagePath);
@@ -73,7 +81,8 @@ public static class SnapshotFixtureAudit
         image.Convert(Image.Format.Rgba8);
 
         SnapshotBaseline baseline = SnapshotBaseline.Admit(image, Path.GetFileName(imagePath));
-        AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, image, IntakeRecipe.Empty(baseline.Id));
+        IntakeRecipe recipe = IntakeRecipe.Empty(baseline.Id) with { OcrProfile = ocrProfile };
+        AnalysisRevision analysis = SnapshotAnalyzer.Analyze(baseline, image, recipe);
         string fixtureName = Path.GetFileName(imagePath);
         if (analysis.TextMesh is { Validation.IsValid: false } invalidMesh)
             throw new InvalidDataException(string.Join(" ", invalidMesh.Validation.Errors));

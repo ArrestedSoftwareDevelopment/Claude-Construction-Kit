@@ -25,6 +25,7 @@ For example:
 - Brickbat, Pong-like paddles, word clearing, letter clearing, target walls, and literary score games are all **Paddle / Clearing**.
 - Rogue/Hack maps, Snake/Maze, BBS terminal maps, ASCII/glyph maps, spreadsheet tile maps, and word-goal grids are all **Grid / Text**.
 - Racing routes, Frogger-like crossings, tower-defense lanes, process diagrams, patrol paths, and wave routes are all **Route / Flow**.
+- Jigsaw, tile-swap, sliding-number, rotation, folding, and screen-slice puzzles are all **Reassembly**.
 
 Named game references remain extremely useful, but they belong one level down as presets and examples, not as the spine of the whole UI.
 
@@ -127,6 +128,7 @@ The current family model covers the major 2D game-construction spaces DACK is li
 | **Paddle / Clearing** | Brickbat, Pong-like games, text clearing, target walls, catch/deflect games |
 | **Grid / Text** | roguelikes, Snake/Maze, terminal/BBS games, spreadsheet tile maps, word quests |
 | **Route / Flow** | racing, Frogger-like crossings, tower defense, patrol paths, conveyor/factory flows |
+| **Reassembly** | jigsaws, tile swapping, sliding-number puzzles, rotation/folding puzzles, authored-region reconstruction |
 | **Ambient / Desktop Toybox** | tiny workers, office wildlife, ambient Word War, decorative/reactive desktop life |
 
 Likely future specialty presets can fit without new top-level menus:

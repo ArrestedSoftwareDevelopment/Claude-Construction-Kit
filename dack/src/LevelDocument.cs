@@ -82,11 +82,47 @@ public sealed class LevelDocument
     {
         if (_worldById.TryGetValue(instanceId ?? "", out LevelWorldObject? stored))
         {
-            worldObject = stored.ToWorldObject();
+            worldObject = WorldObjectLevelAdapter.Resolve(stored);
             return true;
         }
         worldObject = null;
         return false;
+    }
+
+    public IReadOnlyList<WorldObject> WorldObjects()
+        => WorldObjectLevelAdapter.ResolveAll(_snapshot.worldObjects);
+
+    public LevelDocument WithWorldObject(WorldObject worldObject)
+    {
+        ArgumentNullException.ThrowIfNull(worldObject);
+        DackLevelManifest next = ToManifest();
+        int index = next.worldObjects.FindIndex(item => item.instanceId.Equals(worldObject.InstanceId, StringComparison.Ordinal));
+        LevelWorldObject stored = WorldObjectLevelAdapter.Capture(worldObject);
+        if (index >= 0)
+            next.worldObjects[index] = stored;
+        else
+            next.worldObjects.Add(stored);
+        return FromManifest(next);
+    }
+
+    public LevelDocument WithoutWorldObject(string instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId) || !_worldById.ContainsKey(instanceId))
+            return this;
+        DackLevelManifest next = ToManifest();
+        next.worldObjects.RemoveAll(item => item.instanceId.Equals(instanceId, StringComparison.Ordinal));
+        next.enemySpawnBindings.RemoveAll(item => item.markerId.Equals(instanceId, StringComparison.Ordinal));
+        return FromManifest(next);
+    }
+
+    public LevelDocument WithWorldObjects(IEnumerable<WorldObject> worldObjects)
+    {
+        ArgumentNullException.ThrowIfNull(worldObjects);
+        DackLevelManifest next = ToManifest();
+        next.worldObjects = WorldObjectLevelAdapter.CaptureAll(worldObjects);
+        HashSet<string> retainedIds = next.worldObjects.Select(item => item.instanceId).ToHashSet(StringComparer.Ordinal);
+        next.enemySpawnBindings.RemoveAll(item => !retainedIds.Contains(item.markerId));
+        return FromManifest(next);
     }
 
     public bool TryGetActor(string entityId, out LevelActorIdentity actor)
@@ -108,6 +144,37 @@ public sealed class LevelDocument
         return false;
     }
 
+    public LevelDocument WithActor(LevelActor actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        if (string.IsNullOrWhiteSpace(actor.entityId))
+            throw new InvalidOperationException("A live level actor requires a stable entity ID.");
+        DackLevelManifest next = ToManifest();
+        int index = next.actors.FindIndex(item => item.entityId.Equals(actor.entityId, StringComparison.Ordinal));
+        if (index >= 0)
+            next.actors[index] = actor;
+        else
+            next.actors.Add(actor);
+        LevelActorInstance sparse = LevelActorInstance.FromResolved(actor);
+        int sparseIndex = next.actorInstances.FindIndex(item => item.entityId.Equals(actor.entityId, StringComparison.Ordinal));
+        if (sparseIndex >= 0)
+            next.actorInstances[sparseIndex] = sparse;
+        else
+            next.actorInstances.Add(sparse);
+        return FromManifest(next);
+    }
+
+    public LevelDocument WithoutActor(string entityId)
+    {
+        if (string.IsNullOrWhiteSpace(entityId) || !_actorsById.ContainsKey(entityId))
+            return this;
+        DackLevelManifest next = ToManifest();
+        next.actors.RemoveAll(item => item.entityId.Equals(entityId, StringComparison.Ordinal));
+        next.actorInstances.RemoveAll(item => item.entityId.Equals(entityId, StringComparison.Ordinal));
+        next.enemySpawnBindings.RemoveAll(item => item.enemyTemplateId.Equals(entityId, StringComparison.Ordinal));
+        return FromManifest(next);
+    }
+
     public bool TryGetEnemySpawnBinding(string markerId, out EnemySpawnBinding binding)
     {
         if (_spawnBindingsByMarkerId.TryGetValue(markerId ?? "", out LevelEnemySpawnBinding? stored))
@@ -117,6 +184,29 @@ public sealed class LevelDocument
         }
         binding = default;
         return false;
+    }
+
+    public LevelDocument WithEnemySpawnBinding(EnemySpawnBinding binding)
+    {
+        if (string.IsNullOrWhiteSpace(binding.MarkerId) || string.IsNullOrWhiteSpace(binding.EnemyTemplateId))
+            throw new InvalidOperationException("An enemy spawn binding requires both a marker and an enemy template.");
+        DackLevelManifest next = ToManifest();
+        LevelEnemySpawnBinding stored = LevelEnemySpawnBinding.FromBinding(binding);
+        int index = next.enemySpawnBindings.FindIndex(item => item.markerId.Equals(binding.MarkerId, StringComparison.Ordinal));
+        if (index >= 0)
+            next.enemySpawnBindings[index] = stored;
+        else
+            next.enemySpawnBindings.Add(stored);
+        return FromManifest(next);
+    }
+
+    public LevelDocument WithoutEnemySpawnBinding(string markerId)
+    {
+        if (string.IsNullOrWhiteSpace(markerId) || !_spawnBindingsByMarkerId.ContainsKey(markerId))
+            return this;
+        DackLevelManifest next = ToManifest();
+        next.enemySpawnBindings.RemoveAll(item => item.markerId.Equals(markerId, StringComparison.Ordinal));
+        return FromManifest(next);
     }
 
     private void ValidateSpawnBindings()

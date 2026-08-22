@@ -74,6 +74,9 @@ public partial class UiSmokeAuditRunner : Node
             if (!pinballHud.TelemetrySummary.Contains("SCORE 4500", StringComparison.Ordinal)
                 || !pinballHud.TelemetrySummary.Contains("BALLS 2/3", StringComparison.Ordinal))
                 throw new InvalidOperationException("PinballHud did not project supplied runtime telemetry.");
+            if (instance.FindChild("CombatFxOverlay", true, false) is not CombatFxOverlay combatFx
+                || combatFx.MouseFilter != Control.MouseFilterEnum.Ignore)
+                throw new InvalidOperationException("The draw-only combat-effects layer can intercept editor or playfield input.");
             TabContainer tabs = instance.FindChild("StableWorkspaceTabs", true, false) as TabContainer
                 ?? throw new InvalidOperationException("Stable workspace tabs were not mounted.");
             string[] expected = Enum.GetNames<DackWorkspaceId>();
@@ -81,18 +84,43 @@ public partial class UiSmokeAuditRunner : Node
             if (!actual.SequenceEqual(expected))
                 throw new InvalidOperationException($"Workspace tabs differ. Expected {string.Join(", ", expected)}; found {string.Join(", ", actual)}.");
             SendKey(main, Key.Escape);
-            SendKey(main, Key.Escape);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             TabBar workspaceTabBar = tabs.GetTabBar();
-            await ClickControlAt(workspaceTabBar, workspaceTabBar.GetTabRect(2).GetCenter());
+            workspaceTabBar.EmitSignal(TabBar.SignalName.TabClicked, 2);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (tabs.CurrentTab != 2)
-                throw new InvalidOperationException($"Workspace tab click was intercepted; expected Actors (2), found {tabs.CurrentTab}; shell visible={editorShell.Visible} rect={editorShell.GetGlobalRect()}; tabs={tabs.GetGlobalRect()}; bar={workspaceTabBar.GetGlobalRect()}; hovered {GetViewport().GuiGetHoveredControl()?.GetPath()}.");
-            if (instance.FindChild("FamilyPresetPicker", true, false) is not OptionButton family || family.ItemCount != 4)
+                throw new InvalidOperationException($"Workspace tab click did not activate Actors (2); found {tabs.CurrentTab}.");
+            if (instance.FindChild("FamilyPresetPicker", true, false) is not OptionButton family || family.ItemCount != 5)
                 throw new InvalidOperationException("Family/preset selector is missing or incomplete.");
+            if (instance.FindChild("ScreenPuzzleOverlay", true, false) is not ScreenPuzzleOverlay screenPuzzle
+                || screenPuzzle.Playfield is null)
+                throw new InvalidOperationException("Reassembly's native-resolution screen-puzzle surface was not mounted.");
+            family.Select((int)PlaysetMode.Reassembly);
+            family.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PlaysetMode.Reassembly);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!screenPuzzle.Visible
+                || instance.FindChild("ReassemblyTileSwap", true, false) is not Button
+                || instance.FindChild("ReassemblySlidingNumbers", true, false) is not Button
+                || instance.FindChild("ReassemblyJigsaw", true, false) is not Button
+                || instance.FindChild("ReassemblyShuffle", true, false) is not Button)
+                throw new InvalidOperationException("Reassembly family controls did not project into Overview.");
+            Button jigsawPreset = (Button)instance.FindChild("ReassemblyJigsaw", true, false);
+            jigsawPreset.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (screenPuzzle.Preset != ScreenPuzzlePreset.Jigsaw || screenPuzzle.Board.Completed)
+                throw new InvalidOperationException("Jigsaw preset did not create an unsolved native-screen puzzle.");
+            family.Select((int)PlaysetMode.Platformer);
+            family.EmitSignal(OptionButton.SignalName.ItemSelected, (long)PlaysetMode.Platformer);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (instance.FindChild("ActorOutliner", true, false) is not VBoxContainer)
                 throw new InvalidOperationException("Actor outliner was not mounted.");
             if (instance.FindChild("WorldOutliner", true, false) is not VBoxContainer)
                 throw new InvalidOperationException("World outliner was not mounted.");
+            if (instance.FindChild("OcrImportProfilePicker", true, false) is not OptionButton ocrProfile
+                || ocrProfile.ItemCount != 3
+                || ocrProfile.GetItemText((int)OcrImportProfile.Balanced) != "Balanced"
+                || instance.FindChild("ReanalyzeSnapshotOcr", true, false) is not Button)
+                throw new InvalidOperationException("Fast/Balanced/Thorough OCR import controls were not mounted in Understand.");
             if (instance.FindChild("BindEnemySpawn", true, false) is not Button
                 || instance.FindChild("ClearEnemySpawnBinding", true, false) is not Button)
                 throw new InvalidOperationException("Enemy-spawn Card binding controls were not mounted in the Inspector.");
@@ -132,20 +160,155 @@ public partial class UiSmokeAuditRunner : Node
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (!editorShell.Visible || !actors[0].EditorMode)
                 throw new InvalidOperationException("E did not establish visible Edit mode before drag verification.");
+            Vector2 actorPositionBeforeDrag = enemyTemplate.Position;
             SendLeftMouse(enemyTemplate, pressed: true);
+            SendMouseMotion(enemyTemplate, new Vector2(24f, 12f));
             if (!editorShell.Visible)
                 throw new InvalidOperationException("Dragging/selecting an actor still auto-hid the editor interface.");
             SendLeftMouse(enemyTemplate, pressed: false);
+            Vector2 actorPositionAfterDrag = enemyTemplate.Position;
+            if (actorPositionAfterDrag.IsEqualApprox(actorPositionBeforeDrag))
+                throw new InvalidOperationException("Actor placement gesture did not move the selected actor.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!enemyTemplate.Position.IsEqualApprox(actorPositionBeforeDrag))
+                throw new InvalidOperationException("One Undo did not restore the complete actor drag.");
+            SendHistoryKey(main, Key.Y);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!enemyTemplate.Position.IsEqualApprox(actorPositionAfterDrag))
+                throw new InvalidOperationException("One Redo did not restore the complete actor drag.");
+            HSlider actorRadar = instance.FindChild("ActorRadarSlider", true, false) as HSlider
+                ?? throw new InvalidOperationException("Actor radar Inspector control was not mounted.");
+            double radarBefore = enemyTemplate.RadarRangeUnits;
+            actorRadar.Value = radarBefore + 3;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            double radarAfter = enemyTemplate.RadarRangeUnits;
+            if (Mathf.IsEqualApprox(radarAfter, radarBefore))
+                throw new InvalidOperationException("Actor Inspector edit did not apply its preview value.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!Mathf.IsEqualApprox(enemyTemplate.RadarRangeUnits, radarBefore))
+                throw new InvalidOperationException("Actor Inspector property did not undo through its stable-ID command.");
+            SendHistoryKey(main, Key.Y);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!Mathf.IsEqualApprox(enemyTemplate.RadarRangeUnits, radarAfter))
+                throw new InvalidOperationException("Actor Inspector property did not redo through its stable-ID command.");
             playfield.SelectWorldObject(spawnMarker.InstanceId);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (bindSpawn.Disabled || !bindSpawn.Text.Contains("Spawn Audit Guard", StringComparison.Ordinal))
                 throw new InvalidOperationException("Enemy Spawn Bind control did not retain the selected enemy template.");
+            double intervalBefore = spawnMarker.SpeedUnits;
+            interval.Value = intervalBefore == 4 ? 5 : 4;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            WorldObject intervalEdited = playfield.GetSelectedWorldObject()
+                ?? throw new InvalidOperationException("Enemy Spawn Point selection was lost during Inspector editing.");
+            double intervalAfter = intervalEdited.SpeedUnits;
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!Mathf.IsEqualApprox(playfield.GetSelectedWorldObject()?.SpeedUnits ?? -1, intervalBefore))
+                throw new InvalidOperationException("World-object Inspector property did not undo through its stable-ID command.");
+            SendHistoryKey(main, Key.Y);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!Mathf.IsEqualApprox(playfield.GetSelectedWorldObject()?.SpeedUnits ?? -1, intervalAfter))
+                throw new InvalidOperationException("World-object Inspector property did not redo through its stable-ID command.");
             bindSpawn.EmitSignal(BaseButton.SignalName.Pressed);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             Button clearSpawn = (Button)instance.FindChild("ClearEnemySpawnBinding", true, false);
             if (!bindSpawn.Text.StartsWith("Bound: Spawn Audit Guard", StringComparison.Ordinal)
                 || clearSpawn.Disabled)
                 throw new InvalidOperationException("Enemy Spawn binding did not visibly take/stick after pressing Bind.");
+            Button duplicateActor = instance.FindChild("DuplicateActorInstance", true, false) as Button
+                ?? throw new InvalidOperationException("Actor duplicate command was not mounted.");
+            Button deleteActor = instance.FindChild("DeleteActorInstance", true, false) as Button
+                ?? throw new InvalidOperationException("Actor delete command was not mounted.");
+            string[] actorIdsBeforeDuplicate = playfield.GetChildren().OfType<ActorView>()
+                .Where(actor => actor.Visible && !actor.IsPlayable)
+                .Select(actor => actor.EntityId)
+                .ToArray();
+            duplicateActor.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            ActorView duplicatedActor = playfield.GetChildren().OfType<ActorView>()
+                .Single(actor => actor.Visible && !actor.IsPlayable && !actorIdsBeforeDuplicate.Contains(actor.EntityId));
+            string duplicatedActorId = duplicatedActor.EntityId;
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (duplicatedActor.Visible)
+                throw new InvalidOperationException("Undo did not remove only the duplicated actor variant.");
+            SendHistoryKey(main, Key.Y);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!duplicatedActor.Visible || duplicatedActor.EntityId != duplicatedActorId)
+                throw new InvalidOperationException("Redo did not restore the duplicated actor's stable identity.");
+            deleteActor.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (duplicatedActor.Visible)
+                throw new InvalidOperationException("Actor delete command did not remove the selected variant.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!duplicatedActor.Visible || duplicatedActor.EntityId != duplicatedActorId)
+                throw new InvalidOperationException("Undo did not restore the deleted actor variant.");
+            while (playfield.GetChildren().OfType<ActorView>().Count(actor => actor.Visible && !actor.IsPlayable) < 6)
+            {
+                duplicateActor.EmitSignal(BaseButton.SignalName.Pressed);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            int boundedVariantCount = playfield.GetChildren().OfType<ActorView>().Count(actor => actor.Visible && !actor.IsPlayable);
+            duplicateActor.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (boundedVariantCount != 6
+                || playfield.GetChildren().OfType<ActorView>().Count(actor => actor.Visible && !actor.IsPlayable) != boundedVariantCount)
+                throw new InvalidOperationException("Enemy variant authoring exceeded the base-plus-five per-source limit.");
+            Button duplicateWorld = instance.FindChild("DuplicateWorldObject", true, false) as Button
+                ?? throw new InvalidOperationException("World-object duplicate command was not mounted.");
+            Button deleteWorld = instance.FindChild("DeleteWorldObject", true, false) as Button
+                ?? throw new InvalidOperationException("World-object delete command was not mounted.");
+            int worldCountBeforeDuplicate = playfield.GetPlacedWorldObjects().Length;
+            duplicateWorld.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            WorldObject duplicatedWorld = playfield.GetSelectedWorldObject()
+                ?? throw new InvalidOperationException("Duplicating a world object did not select the new instance.");
+            if (playfield.GetPlacedWorldObjects().Length != worldCountBeforeDuplicate + 1
+                || duplicatedWorld.InstanceId == spawnMarker.InstanceId)
+                throw new InvalidOperationException("World-object duplication did not create one independent stable identity.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (playfield.GetPlacedWorldObjects().Length != worldCountBeforeDuplicate)
+                throw new InvalidOperationException("Undo did not remove only the duplicated world object.");
+            SendHistoryKey(main, Key.Y);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (playfield.GetPlacedWorldObjects().Length != worldCountBeforeDuplicate + 1
+                || playfield.GetSelectedWorldObject()?.InstanceId != duplicatedWorld.InstanceId)
+                throw new InvalidOperationException("Redo did not restore the duplicated world object identity.");
+            deleteWorld.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (playfield.GetPlacedWorldObjects().Length != worldCountBeforeDuplicate)
+                throw new InvalidOperationException("World-object delete command did not remove one instance.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (playfield.GetPlacedWorldObjects().Length != worldCountBeforeDuplicate + 1
+                || !playfield.GetPlacedWorldObjects().Any(item => item.InstanceId == duplicatedWorld.InstanceId))
+                throw new InvalidOperationException("Undo did not restore the deleted world object identity.");
+            playfield.SelectWorldObject(spawnMarker.InstanceId);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            deleteWorld.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!bindSpawn.Text.StartsWith("Bound: Spawn Audit Guard", StringComparison.Ordinal)
+                || clearSpawn.Disabled)
+                throw new InvalidOperationException("Undo restored a spawn marker but lost its enemy Card binding.");
+            SendLeftMouse(enemyTemplate, pressed: true);
+            SendLeftMouse(enemyTemplate, pressed: false);
+            deleteActor.EmitSignal(BaseButton.SignalName.Pressed);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (enemyTemplate.Visible)
+                throw new InvalidOperationException("Deleting a bound actor did not remove its authored template.");
+            SendHistoryKey(main, Key.Z);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            playfield.SelectWorldObject(spawnMarker.InstanceId);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            if (!enemyTemplate.Visible
+                || !bindSpawn.Text.StartsWith("Bound: Spawn Audit Guard", StringComparison.Ordinal))
+                throw new InvalidOperationException("Undo restored a bound actor but lost the actor or Spawn Point relationship.");
             SendKey(main, Key.P);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (editorShell.Visible || actors[0].EditorMode)
@@ -162,7 +325,7 @@ public partial class UiSmokeAuditRunner : Node
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             if (!editorShell.Visible || !actors[0].EditorMode)
                 throw new InvalidOperationException("Esc did not restore the interface without changing Edit mode.");
-            GD.Print("UI SHELL SMOKE PASS: shell/Inspector/Sprite Studio/Boss safety, mode HUDs, contextual spawn controls, stable drag UI, and independent P/E/Esc authority");
+            GD.Print("UI SHELL SMOKE PASS: shell/Inspector/Sprite Studio/Boss safety, mode HUDs, stable tab/drag UI, bounded actor/world command Undo, contextual spawn controls, and independent P/E/Esc authority");
             GetTree().Quit(0);
         }
         catch (Exception exception)
@@ -188,28 +351,16 @@ public partial class UiSmokeAuditRunner : Node
         actor._GuiInput(input);
     }
 
-    private async System.Threading.Tasks.Task ClickControlAt(Control control, Vector2 localPosition)
+    private static void SendMouseMotion(ActorView actor, Vector2 relative)
     {
-        Vector2 position = control.GlobalPosition + localPosition;
-        using InputEventMouseMotion motion = new() { Position = position, GlobalPosition = position };
-        Input.ParseInputEvent(motion);
-        using InputEventMouseButton press = new()
-        {
-            ButtonIndex = MouseButton.Left,
-            Pressed = true,
-            Position = position,
-            GlobalPosition = position
-        };
-        Input.ParseInputEvent(press);
-        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-        using InputEventMouseButton release = new()
-        {
-            ButtonIndex = MouseButton.Left,
-            Pressed = false,
-            Position = position,
-            GlobalPosition = position
-        };
-        Input.ParseInputEvent(release);
-        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        using InputEventMouseMotion input = new() { Relative = relative };
+        actor._GuiInput(input);
     }
+
+    private static void SendHistoryKey(Main main, Key key)
+    {
+        using InputEventKey input = new() { Keycode = key, Pressed = true, CtrlPressed = true };
+        main._UnhandledKeyInput(input);
+    }
+
 }

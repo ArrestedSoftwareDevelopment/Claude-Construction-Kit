@@ -5,5 +5,6 @@ public enum PlaysetMode
     Platformer,
     Brickbat,
     Pinball,
-    Overhead
+    Overhead,
+    Reassembly
 }

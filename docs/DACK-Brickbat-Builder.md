@@ -1,5 +1,49 @@
 # DACK Brickbat Builder
 
+## Semantic Power-ups (implemented RAD pass, 2026-08-15)
+
+Brickbat can now interpret cached imported words as power-ups instead of placing
+generic capsules over the document. Eligible words receive a translucent colored
+"brick-up" treatment that leaves the native source pixels untouched:
+
+- `COPY`, `CLONE`, `DUPLICATE`, `MULTI` → **Duplicate Copy** (multiball, maximum three);
+- `DELETE`, `EDIT`, `REDACT`, `LASER`, `ZAP` → **Redaction Beam**;
+- `DEADLINE`, `DUE`, `EXTENSION`, `OVERTIME` → **Deadline Extension**, a temporary glowing loss-edge gate;
+- `RETURN`, `CURVE`, `ARC`, `SLING` → **Curved Return**, six jai-alai-like paddle returns;
+- `MARGIN`, `WIDE`, `EXPAND`, `WIDTH` → **Wide Margins**, a temporary wider paddle.
+
+The mapping is deterministic and consumes only labels already cached by import.
+Unknown words remain ordinary targets; gameplay never blocks waiting for OCR.
+This is the intended DACK answer to letter-coded capsules: the document's own
+vocabulary becomes the pickup language.
+
+### Semantic word-drops (planned)
+
+A semantic target may do more than trigger an effect immediately. When struck,
+its **overlay clone** can detach from the page, retain the recognized word as its
+label, and fall toward the paddle as a small typographic actor. The source image
+and cached OCR record never move. A word-drop has its own runtime identity and
+can be beneficial, hostile, neutral, or chaotic; it expires harmlessly when it
+leaves the playfield and does not block board completion unless the recipe opts
+it in.
+
+The first hostile word-drop is **Cold Snap**:
+
+- `ICE` and `FREEZE` may drop in a cold-blue, clearly telegraphed treatment;
+- touching the paddle temporarily locks its movement (default 1.5 seconds;
+  creator range 0.5–2.0 seconds) while balls and other actors continue;
+- repeated cold contacts refresh the timer only up to the configured cap rather
+  than stacking into a long loss of control;
+- a thaw flash and countdown communicate exactly when control will return;
+- bottom- and side-paddle layouts use the active drain/gravity direction, so the
+  word always threatens the paddle rather than blindly falling down-screen.
+
+Recipes expose eligible vocabulary, drop chance, role, duration, appearance,
+collision response, and a small maximum-active count. A safe starting ceiling is
+three simultaneous word-drops. This contract can later support semantic enemies,
+helpful pickups, and counter-words (for example, `HEAT` thawing `FREEZE`) without
+coupling those behaviors to OCR or mutation code.
+
 **Status:** Proven play loop; builder/productization in progress  
 **Last updated:** August 2026 importer/Brickbat diagnostics pass
 **Authority:** Canonical Brickbat rules and builder vocabulary; engineering sequence remains in [`DACK-Optimization-and-Refactoring-Plan.md`](DACK-Optimization-and-Refactoring-Plan.md)
@@ -44,7 +88,7 @@ Switching to another playset does not implicitly restore the page. Platformer, P
 
 ## Cleared-Playfield State
 
-`BoardCleared` is a first-class Brickbat state, distinct from `FinalLoss`, a temporarily empty target query, and the global decision to restore the Snapshot. A board is cleared when all targets required by the active completion recipe are inactive; optional decoration, persistent actors, bonus targets, and excluded paddle-apron content do not prevent completion.
+`BoardCleared` is a first-class Brickbat state, distinct from `FinalLoss`, a temporarily empty target query, and the global decision to restore the Snapshot. For imported documents, the default completion recipe is **Close Enough**: complete when ten or fewer required word targets remain. The last fragments often act as satisfying organic decoys, while demanding exact zero can turn importer uncertainty into a scavenger hunt without an end. Builders may choose Exact Clear (`0`), a different remaining-target threshold, a percentage, or an explicit required bank. Optional decoration, persistent actors, bonus targets, synthetic power-up words, and excluded paddle-apron content do not prevent completion unless the recipe opts them in.
 
 The default 1.0 behavior is **Complete and Hold**:
 
@@ -65,6 +109,11 @@ The builder should later expose a small `On Board Cleared` behavior card with th
 
 Completion policy, required target groups, transition delay, effects/sound, score bonus, and clone persistence are saved level data. No cleared-screen behavior may silently reset the board or modify the creator's original source.
 
+`P`/Play resumes the current run. It must not restore targets, serve a fresh
+stock, clear the poem, reset score, or rebuild power-ups. **Relaunch Brickbat**
+is the explicit command for a new run from the current authored recipe; Restore
+Snapshot remains the distinct command that also restores clone pixels.
+
 ## Target Model
 
 Brickbat targets are stable environmental/object IDs, not rectangles rediscovered every frame.
@@ -79,6 +128,35 @@ Target sources:
 - creator-painted region;
 - semantic label or category;
 - target group/bank.
+
+### Gantt color-bar target recipe (planned)
+
+The Gantt Chart Brickbat demonstration promotes detected colored schedule bars
+from the structural/object analysis layer. Each accepted bar remains one visible
+native-resolution source object, but the recipe subdivides its bounds into a
+row of **invisible Brickbat target segments**. The collision pieces are gameplay
+metadata; DACK does not draw replacement orange/colored bricks over the chart.
+
+- Bar admission uses coherent fill color, rectangular extent, timeline/grid
+  alignment, and minimum thickness. Gridlines, cell borders, legend swatches,
+  selection highlights, text labels, and blank cells are excluded or presented
+  for creator confirmation when ambiguous.
+- Slicing may follow underlying timeline cells when reliable, otherwise a
+  bounded creator-selected segment width. Children receive stable IDs derived
+  from the parent bar and slice ordinal, never fresh rectangles rediscovered
+  during play.
+- A hit resolves one segment. The configured mutation may erase/fade only that
+  portion of the Working Clone, damage the whole bar, reveal progress beneath
+  it, or leave the visible chart unchanged while scoring the invisible target.
+  The immutable Snapshot and source spreadsheet are never edited.
+- Parent/child state supports partial damage, whole-bar bonuses, bank completion,
+  and accurate cleared-board accounting. Adjacent bars of the same color remain
+  separate objects unless the creator explicitly joins them.
+- Understand mode can preview bar bounds and segment seams; normal Play hides
+  all collision overlays.
+
+This is feature inventory only. Implementation begins after the current
+architecture refactor and its persistence/UI regression suite are complete.
 
 ### ANSI Target-Table Mode
 
@@ -197,7 +275,31 @@ Power-ups are cards with:
 
 When a destroyed target has a label, push it into the HUD ticker. The current **Found Poem** presentation keeps a rolling `7–10` recognized-word window in destruction order and balances it across three short lines (`2/3/2`, `3/2/3`, `3/3/3`, or `3/4/3`). It deliberately does not claim syllable-perfect haiku; it produces compact accidental office poetry while character/word meaning remains optional. Unknown targets use restrained fallbacks rather than flooding the poem with `TEXT`.
 
-Brickbat's speculative runtime OCR queue stops once the ten-word Found Poem window is full. Exact labels already cached for targets remain usable without further recognition. A packaged `words.json` analysis cache will let authored levels begin in this quiet state immediately; semantic missions, creator recapture, or explicit OCR tools may independently request additional recognition.
+Brickbat's speculative runtime OCR queue is off by default. When the creator
+explicitly enables it, the queue stops once the ten-word Found Poem window is
+full. Exact labels already cached for targets remain usable without further
+recognition. A packaged `words.json` analysis cache lets authored levels begin
+in this quiet state immediately; semantic missions, creator recapture, or
+explicit OCR tools may independently request additional recognition.
+
+Semantic preparation should first inspect the complete cached document
+vocabulary, not only a fixed handful of literal words. Curated synonyms,
+document/app profiles, and creator mappings may promote suitable labels into the
+power-up deck. If fewer than the recipe's minimum semantic targets exist, DACK
+may deterministically scatter a small number of synthetic typographic pickups in
+accepted whitespace. They are overlay objects with their own IDs and a clearly
+DACK-authored treatment—not OCR results, source text, or clone mutations.
+
+The default document-neon effect palette should be deliberately high saturation
+and high chroma. Monochrome office pages provide the negative space; explosions,
+word bursts, beams, gates, and semantic outlines provide the color. Gameplay
+balls/projectiles retain the highest contrast and draw priority.
+
+The Office Platformer-to-Brickbat playtest made accepted menu/button strips more
+compelling to destroy than ordinary prose. This validates mixed target recipes:
+words remain the completion backbone, while recognized buttons, pills, icons,
+tool strips, and other UI elements can become high-value bonus targets or enemy
+objects without being misrepresented as OCR words.
 
 The HUD:
 

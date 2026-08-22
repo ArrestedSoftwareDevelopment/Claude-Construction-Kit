@@ -457,11 +457,11 @@ The `R` labels are remaining architecture gates, not a claim that visible produc
 | --- | --- | --- | --- | --- |
 | UI axes, F6/F7, File/Transport, family shell | Yes | Partial (`DackUiState`/`FamilyPageShell`; root still owns transitions/UI) | No | No |
 | Cards, shelves, slots, forks, repeated placement | Yes | Partial descriptors/components | No | Partial RAD save only |
-| Actor/world Inspector | Yes | Shared presentation but not schema/command complete | No | Partial RAD save only |
+| Actor/world Inspector | Yes | Commands/stable IDs/live document; actor projection extracted, world projection remains | UI smoke + generated actor adapter/history fixtures | Sparse actor + RAD world compatibility save |
 | Playfield recommendations | Provisional geometry-only | Initial `PlayfieldProfiler`; hardcoded family scoring | No | No |
 | Source analysis/environment/mutation | Proven across playsets | No shared immutable Analysis revision/index/tile renderer | No | No |
 | Sprite imports/actor defaults | Proven for many sources | No compiled catalog boundary | Manual only | No |
-| Level/Snapshot/package persistence | RAD JSON save/load | No canonical DTO/repository/package boundary | No | No |
+| Level/Snapshot/package persistence | RAD JSON save/load | `LevelDocument`/`LevelRepository`, atomic files, sparse actor instances; Snapshot/package assembly remains | Generated round-trip/migration/adapter fixtures | Partial; package/privacy/performance qualification remains |
 
 Work may proceed in thin vertical slices, but R0 observability/fixtures, the canonical state graph, and the session/command boundary gate any serious live-source integration. A small multi-window presentation spike may run alongside analysis work only if it uses one session and testable transforms.
 
@@ -560,6 +560,14 @@ Work may proceed in thin vertical slices, but R0 observability/fixtures, the can
 - Do not convert every C# UI into scenes in one pass. Extract one stable shell/page family at a time.
 - Do not rewrite working visual effects merely because their current code is procedural. First separate invocation/profile data from drawing and measure it.
 - Do not optimize raw asset-vault scanning for end users; raw vaults are developer intake, not a runtime feature.
+
+The stabilization pass now uses
+[`DACK-Major-Subsystem-Audit-Plan.md`](DACK-Major-Subsystem-Audit-Plan.md) as its
+feature-resumption gate. Actor and world-object persistence projections have
+been extracted from DTOs/root orchestration, and continuous authoring previews
+now share one stable-ID command coordinator. Audit records live under
+[`audits/`](audits/README.md); feature work resumes only for dependency chains
+whose required audits are Green.
 
 ## 11. Testing Strategy
 

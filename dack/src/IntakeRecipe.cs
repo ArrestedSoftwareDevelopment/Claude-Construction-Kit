@@ -18,6 +18,13 @@ public enum IntakeGuideAuthority
     CreatorConfirmed
 }
 
+public enum OcrImportProfile
+{
+    Fast,
+    Balanced,
+    Thorough
+}
+
 /// <summary>
 /// Human-authored intake evidence. Guides are overlays in snapshot-pixel
 /// coordinates; they never resize, repaint, or otherwise own source pixels.
@@ -62,6 +69,8 @@ public sealed record IntakeRecipe(
     IReadOnlyList<IntakeGuide> Guides
 )
 {
+    public OcrImportProfile OcrProfile { get; init; } = OcrImportProfile.Balanced;
+
     public static IntakeRecipe Empty(string snapshotId)
         => new($"intake-{snapshotId}", snapshotId, 1, Array.Empty<IntakeGuide>());
 }

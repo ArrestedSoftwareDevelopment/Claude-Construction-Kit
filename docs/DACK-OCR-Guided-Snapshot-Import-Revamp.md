@@ -14,13 +14,13 @@ The first end-to-end replacement path is now implemented in the RAD:
 - `TextMeshRevision` and `TextMeshWord` carry stable word identity, cell bounds, tight ink bounds/runs, label authority, OCR confidence, occupancy, reading order, and validation results.
 - Automatic normalization admits only pairwise non-overlapping word faces. Commit and fixture gates require zero overlaps and zero blank word objects.
 - Snapshot Workshop displays the application boundary separately, provides draggable boundary corners and word-grid intersection points, moves shared row edges together, and blocks overlapping commits.
-- Intake recipe version 3 persists the application boundary, creator-confirmed word cells, retained trusted labels, and label authority. Small geometry corrections retain their OCR label; splits or major reshapes become explicitly unknown.
+- Intake recipe version 4 persists the application boundary, creator-confirmed word cells, retained trusted labels, label authority, and the chosen Fast/Balanced/Thorough OCR import profile. Small geometry corrections retain their OCR label; splits or major reshapes become explicitly unknown.
 - Structured labels seed the gameplay-facing Word Sense cache immediately, avoiding a second OCR round trip for Brickbat and other text consumers.
 - Whole-word mutation restores only the word's owned ink runs plus a bounded one-pixel antialias envelope. It no longer clears every ink-like pixel in a loose rectangle.
 - OCR layout is cached by Snapshot content hash and application boundary. Cache failure is non-fatal and never blocks the legacy/manual fallback.
 - The legacy pixel detector remains available for coarse OCR-free terrain, glyphs, icons, and rollback while the replacement matures.
 
-Current verification: the four `OCR IMPORT TEST 2` failure fixtures pass the hard topology gates, the `ANALYSIS SCREENSHOT 10` creator-map smoke test passes, the primary 1679×1012 RAD capture commits 649 non-overlapping pixel-supported words, and the mutation audit proves that deleting one authoritative word changes no pixels outside its face. Cached primary-fixture analysis fell from roughly 3.0 seconds to roughly 1.6 seconds on the development machine. The root-certificate warning printed by headless Godot is unrelated to import analysis.
+Current verification: the four `OCR IMPORT TEST 2` failure fixtures pass the hard topology gates, the `ANALYSIS SCREENSHOT 10` creator-map smoke test passes, and the mutation audit proves that deleting one authoritative word changes no pixels outside its face. On the primary 1679×1012 RAD capture, Fast commits 649 non-overlapping pixel-supported words in 3.22 seconds, Balanced commits 654 in roughly 3.0 seconds during the uncached matrix run, and Thorough commits 658 in 4.84 seconds. All three report zero duplicate word faces. The complete Balanced matrix analyzes 29/29 screenshots without a topology failure in 85.01 seconds. Cached results remain substantially faster. The root-certificate warning printed by headless Godot is unrelated to import analysis.
 
 Still deliberately pending: replace the development CLI provider with LibTesseract packaging, add creator text-label editing/re-read controls, make application-boundary changes optionally request fresh OCR proposals before commit, and profile the Workshop interactively on a 4K/two-monitor layout. Paragraph/region authoring remains a separate optional layer and does not participate in word-mesh topology.
 
@@ -186,8 +186,28 @@ The boundary is a scope contract, not a destructive crop. Later multi-window lev
 - Every derived transform records an exact inverse mapping to native coordinates.
 - Upscaling may improve recognition; it never changes playfield pixels or mutation geometry.
 - Preprocessing variants are bounded and chosen by evidence, not launched combinatorially.
+- Keep the native-color crop as the first/default provider input while it remains
+  fast and accurate. Tesseract already performs internal normalization; an
+  unconditional pure black/white threshold can erase light gray type, colored
+  headings, antialias edges, and dark-mode text—the exact cases DACK must retain.
+- Treat grayscale/contrast normalization and adaptive binarization as measured
+  fallback variants for colorful or low-confidence regions. Downscaling is
+  allowed only when the smallest probable glyph remains comfortably readable;
+  otherwise it trades a small OCR-time saving for lost office text.
+- Every variant records its scale and crop transform. TSV word rectangles are
+  inverse-mapped to native pixels before pixel validation and become proposals
+  for the authoritative word face/collision shape, never unchecked physics
+  rectangles by themselves.
 
 ### Stage 3 — run page-layout OCR first
+
+Creator-facing quality profiles are now executable:
+
+- **Fast:** one native-color page-layout TSV pass followed by native-pixel validation.
+- **Balanced (default):** Fast plus at most four high-contrast grayscale sparse-text checks in tiles containing supported ink that the primary OCR boxes did not cover.
+- **Thorough:** the same conservative recovery rule with smaller tiles and at most ten checks.
+
+Recovery is additive. A recovered proposal may not overlap or displace a native-pass word, and every recovered word must still pass the authoritative native-pixel test. Profile-specific caches prevent a Fast result from masquerading as a Balanced or Thorough result. Re-reading is an explicit creator action because it refreshes automatic word registration and current mutation state; subsequent play uses the cache and performs no full-page OCR.
 
 The initial provider pass analyzes the full application boundary and returns structured layout, not plain text. The installed Tesseract 5.2 test confirms TSV output supplies:
 

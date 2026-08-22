@@ -51,6 +51,7 @@ public partial class PlayfieldSurface : Control
     public float TextUnitPixels { get; set; } = 7f;
     public PlatformerMode Mode { get; set; } = PlatformerMode.Horizontal;
     public LazyOcrService Ocr { get; } = new();
+    public bool BackgroundOcrEnabled { get; set; }
     public bool HasCapturedPage => _capturedPage is not null;
     public string CapturedPageSourceName => _capturedPage?.SourceName ?? string.Empty;
     public Vector2I CapturedPageSize => _capturedPage?.PixelSize ?? Vector2I.Zero;
@@ -129,7 +130,19 @@ public partial class PlayfieldSurface : Control
     public override void _Ready()
     {
         if (SnapshotFixtureAudit.IsRequested())
-            SnapshotFixtureAudit.Run();
+        {
+            try
+            {
+                SnapshotFixtureAudit.Run();
+                GetTree().Quit(0);
+            }
+            catch (Exception exception)
+            {
+                GD.PushError(exception.ToString());
+                GetTree().Quit(1);
+            }
+            return;
+        }
 
         MouseFilter = MouseFilterEnum.Pass;
         _placementRandom.Randomize();
@@ -376,6 +389,76 @@ public partial class PlayfieldSurface : Control
 
     public string AssessmentSummary => _assessment?.Summary() ?? "No Snapshot Analysis is available for review.";
 
+    public OcrImportProfile CurrentOcrImportProfile
+    {
+        get
+        {
+            if (_capturedPage is null)
+                return OcrImportProfile.Balanced;
+            return IntakeRecipeStore.TryLoad(
+                _capturedPage.Baseline.Id,
+                _capturedPage.PixelSize,
+                out IntakeRecipe recipe)
+                    ? recipe.OcrProfile
+                    : OcrImportProfile.Balanced;
+        }
+    }
+
+    public bool ReanalyzeWithOcrProfile(OcrImportProfile profile, out string status)
+    {
+        if (_capturedPage is null)
+        {
+            status = "Capture a Snapshot before changing its OCR import profile.";
+            return false;
+        }
+
+        Rect2I boundary = _capturedPage.Analysis.TextMesh?.ApplicationBoundary
+            ?? new Rect2I(Vector2I.Zero, _capturedPage.PixelSize);
+        List<IntakeGuide> guides =
+        [
+            new IntakeRegionGuide(
+                "application-boundary",
+                "Application Boundary",
+                IntakeGuideAuthority.CreatorConfirmed,
+                true,
+                new Rect2(boundary.Position, boundary.Size),
+                "application-boundary")
+        ];
+        IntakeRecipe recipe = new(
+            $"intake-{_capturedPage.Baseline.Id}-{profile.ToString().ToLowerInvariant()}",
+            _capturedPage.Baseline.Id,
+            4,
+            guides)
+        {
+            OcrProfile = profile
+        };
+        CapturedPageFrame candidate = CapturedPageImportModule.Reanalyze(_capturedPage, recipe);
+        if (candidate.Analysis.TextMesh is not { Validation.IsValid: true } mesh
+            || mesh.Words.Count == 0)
+        {
+            status = $"{profile} analysis produced no valid word mesh; the current Snapshot was retained.";
+            return false;
+        }
+
+        _capturedPage = candidate;
+        _assessment = new AnalysisAssessmentSession(
+            candidate.Baseline.Id,
+            candidate.Analysis.Id,
+            candidate.Analysis.AlgorithmVersion);
+        _assessmentCandidateIndex = -1;
+        Ocr.ResetRegions();
+        SeedStructuredOcrLabels(candidate);
+        IntakeRecipeStore.Save(
+            candidate.Baseline.Id,
+            boundary,
+            Array.Empty<IntakeRegionGuide>(),
+            profile);
+        WorldObjectChanged?.Invoke($"Re-read Snapshot with the {profile} OCR profile");
+        QueueRedraw();
+        status = $"{profile} import registered {mesh.Words.Count} non-overlapping, pixel-supported words. The runtime mutation layer was refreshed; source pixels remain unchanged.";
+        return true;
+    }
+
     public bool TryCreateSnapshotWorkshopSource(out SnapshotWorkshopSource? source)
     {
         source = null;
@@ -390,6 +473,28 @@ public partial class PlayfieldSurface : Control
             _capturedPage.Analysis.TextMesh?.ApplicationBoundary ?? new Rect2I(Vector2I.Zero, _capturedPage.PixelSize),
             _capturedPage.Analysis.OfKind(AnalysisRegionKind.Word).Select(region => region.Bounds).ToArray());
         return true;
+    }
+
+    /// <summary>
+    /// Exposes the current working clone—not the immutable source—for screen
+    /// reassembly games. This intentionally carries Brickbat damage and other
+    /// cross-family deformation into a newly shuffled puzzle.
+    /// </summary>
+    public bool TryGetScreenPuzzleSource(out Texture2D? texture, out Rect2I boundary)
+    {
+        texture = null;
+        boundary = default;
+        if (_capturedPage is null)
+            return false;
+
+        texture = _capturedPage.Texture;
+        Rect2 playBounds = PlayBounds;
+        boundary = new Rect2I(
+            new Vector2I(Mathf.RoundToInt(playBounds.Position.X), Mathf.RoundToInt(playBounds.Position.Y)),
+            new Vector2I(Mathf.RoundToInt(playBounds.Size.X), Mathf.RoundToInt(playBounds.Size.Y)));
+        Rect2I imageBounds = new(Vector2I.Zero, _capturedPage.PixelSize);
+        boundary = boundary.Intersection(imageBounds);
+        return boundary.Size.X > 1 && boundary.Size.Y > 1;
     }
 
     public bool TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? map)
@@ -515,11 +620,15 @@ public partial class PlayfieldSurface : Control
         if (guides.Count <= 1)
             return false;
 
+        OcrImportProfile ocrProfile = CurrentOcrImportProfile;
         IntakeRecipe recipe = new(
             $"intake-{_capturedPage.Baseline.Id}-creator",
             _capturedPage.Baseline.Id,
-            2,
-            guides);
+            4,
+            guides)
+        {
+            OcrProfile = ocrProfile
+        };
         CapturedPageFrame candidate = CapturedPageImportModule.Reanalyze(_capturedPage, recipe);
         if (candidate.Analysis.TextMesh is not { Validation.IsValid: true } mesh
             || mesh.Words.Count != guides.Count - 1)
@@ -535,7 +644,8 @@ public partial class PlayfieldSurface : Control
         IntakeRecipeStore.Save(
             _capturedPage.Baseline.Id,
             clippedBoundary,
-            guides.OfType<IntakeRegionGuide>().Where(guide => guide.Role == "word").ToArray());
+            guides.OfType<IntakeRegionGuide>().Where(guide => guide.Role == "word").ToArray(),
+            ocrProfile);
         WorldObjectChanged?.Invoke($"Committed {guides.Count - 1} creator-confirmed word regions");
         QueueRedraw();
         return true;
@@ -947,7 +1057,7 @@ public partial class PlayfieldSurface : Control
         QueueRedraw();
     }
 
-    public void AddPlacedObject(WorldObjectKind kind, Vector2? preferredCenter = null)
+    public WorldObject AddPlacedObject(WorldObjectKind kind, Vector2? preferredCenter = null)
     {
         Rect2 bounds = PlayBounds;
         float unit = TextUnitPixels;
@@ -984,6 +1094,7 @@ public partial class PlayfieldSurface : Control
         _selectedWorldObjectIndex = _placedWorldObjects.Count - 1;
         PublishWorldObjectSelection();
         QueueRedraw();
+        return placed;
     }
 
     private static Vector2 ClampPlacementCenter(Vector2 center, WorldObjectKind kind, Rect2 bounds, float unit)
@@ -1301,6 +1412,56 @@ public partial class PlayfieldSurface : Control
         _selectedWorldObjectIndex = index;
         _selectedRegionObjectIndex = -1;
         PublishWorldObjectSelection();
+        QueueRedraw();
+        return true;
+    }
+
+    public bool ReplaceWorldObject(WorldObject replacement)
+    {
+        ArgumentNullException.ThrowIfNull(replacement);
+        int index = _placedWorldObjects.FindIndex(item => item.InstanceId.Equals(replacement.InstanceId, StringComparison.Ordinal));
+        if (index < 0)
+            return false;
+
+        _placedWorldObjects[index] = replacement;
+        if (_selectedWorldObjectIndex == index)
+            PublishWorldObjectSelection();
+        WorldObjectChanged?.Invoke($"{replacement.Kind} restored by authoring command");
+        QueueRedraw();
+        return true;
+    }
+
+    public bool UpsertWorldObject(WorldObject worldObject, bool select = true)
+    {
+        ArgumentNullException.ThrowIfNull(worldObject);
+        int index = _placedWorldObjects.FindIndex(item => item.InstanceId.Equals(worldObject.InstanceId, StringComparison.Ordinal));
+        if (index >= 0)
+            _placedWorldObjects[index] = worldObject;
+        else
+        {
+            _placedWorldObjects.Add(worldObject);
+            index = _placedWorldObjects.Count - 1;
+        }
+
+        if (select)
+            _selectedWorldObjectIndex = index;
+        PublishWorldObjectSelection();
+        WorldObjectChanged?.Invoke($"{worldObject.Kind} added to live level");
+        QueueRedraw();
+        return true;
+    }
+
+    public bool RemoveWorldObject(string instanceId)
+    {
+        int index = _placedWorldObjects.FindIndex(item => item.InstanceId.Equals(instanceId ?? "", StringComparison.Ordinal));
+        if (index < 0)
+            return false;
+        WorldObject removed = _placedWorldObjects[index];
+        _placedWorldObjects.RemoveAt(index);
+        _rollingBarrelRuntimeCenters.Remove(removed);
+        _selectedWorldObjectIndex = _placedWorldObjects.Count == 0 ? -1 : Mathf.Min(index, _placedWorldObjects.Count - 1);
+        PublishWorldObjectSelection();
+        WorldObjectChanged?.Invoke($"{removed.Kind} removed from live level");
         QueueRedraw();
         return true;
     }
