@@ -104,6 +104,9 @@ public partial class UiSmokeAuditRunner : Node
                 || instance.FindChild("ReassemblyJigsaw", true, false) is not Button
                 || instance.FindChild("ReassemblyShuffle", true, false) is not Button)
                 throw new InvalidOperationException("Reassembly family controls did not project into Overview.");
+            if (screenPuzzle.MouseFilter != Control.MouseFilterEnum.Ignore
+                || editorShell.ZIndex <= screenPuzzle.ZIndex)
+                throw new InvalidOperationException("Reassembly's full-screen play surface obscured or intercepted the Editor after family selection.");
             Button jigsawPreset = (Button)instance.FindChild("ReassemblyJigsaw", true, false);
             jigsawPreset.EmitSignal(BaseButton.SignalName.Pressed);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

@@ -22,6 +22,10 @@ public partial class EditorShellView : PanelContainer
         Position = new Vector2(24, 24);
         Size = new Vector2(1160, 520);
         MouseFilter = MouseFilterEnum.Stop;
+        // Playset surfaces may cover the full playfield, but authoring chrome
+        // remains above them and the quick strip. Focused modals (120) and the
+        // launch/safety surfaces (200+) retain higher authority.
+        ZIndex = 110;
 
         MarginContainer margin = new();
         margin.AddThemeConstantOverride("margin_left", 16);
