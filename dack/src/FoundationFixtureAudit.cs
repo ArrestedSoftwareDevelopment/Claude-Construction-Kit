@@ -873,6 +873,19 @@ public static class FoundationFixtureAudit
         safety.ReleaseInteraction("Fixture timeout");
         safety.ExitOverlay(false);
         Require(!safety.OverlayActive && !safety.BossActive, "Exiting the desktop overlay did not return to a safe normal state.");
+
+        OverlaySessionCoordinator overlay = session.Overlay;
+        Require(overlay.State.Phase == OverlaySessionPhase.Off, "Overlay coordinator did not project the safe Off phase.");
+        Require(!overlay.ArmInteraction(20).Accepted, "Overlay coordinator armed interaction while Off.");
+        Require(overlay.EnterOverlay().Accepted && overlay.State.Phase == OverlaySessionPhase.Passive, "Overlay coordinator did not enter Passive phase.");
+        Require(overlay.ArmInteraction(0.1).Accepted && overlay.State.Phase == OverlaySessionPhase.InteractionArmed, "Overlay coordinator did not enter InteractionArmed phase.");
+        Require(overlay.TickInteraction(0.2).Accepted && overlay.State.InteractionSecondsRemaining <= 0, "Overlay coordinator timeout did not become due deterministically.");
+        Require(overlay.ReleaseInteraction("Fixture coordinator timeout").Accepted && overlay.State.Phase == OverlaySessionPhase.Passive, "Overlay coordinator timeout release did not return to Passive phase.");
+        Require(overlay.BeginRefresh(2).Accepted && overlay.State.Phase == OverlaySessionPhase.RefreshCapturing, "Overlay coordinator did not enter RefreshCapturing phase.");
+        Require(overlay.AdvanceRefreshCaptureDelay(out bool firstCaptureDue).Accepted && !firstCaptureDue, "Overlay coordinator capture delay skipped its first frame.");
+        Require(overlay.AdvanceRefreshCaptureDelay(out bool secondCaptureDue).Accepted && secondCaptureDue && overlay.State.Phase == OverlaySessionPhase.Passive, "Overlay coordinator did not publish capture due deterministically.");
+        Require(overlay.SetBoss(true).Accepted && overlay.State.Phase == OverlaySessionPhase.BossSuspended, "Overlay coordinator did not enter BossSuspended phase.");
+        Require(overlay.Shutdown().Accepted && overlay.State.Phase == OverlaySessionPhase.Off, "Overlay coordinator shutdown did not restore Off phase.");
         Require((observed & DackSessionChange.SpriteStudio) != 0, "DackSession did not publish Sprite Studio changes.");
         Require((observed & DackSessionChange.PresentationSafety) != 0, "DackSession did not publish presentation-safety changes.");
         Require((observed & DackSessionChange.RuntimeTelemetry) != 0, "DackSession did not publish Platformer progress telemetry.");

@@ -25,6 +25,8 @@ Supporting notes:
 - GUI architecture: [`docs/DACK-GUI-Architecture.md`](docs/DACK-GUI-Architecture.md)
 - Accepted unified shell specification: [`docs/DACK-UI-Redesign-Proposal.md`](docs/DACK-UI-Redesign-Proposal.md)
 - Asset audit and sprite animator plan: [`docs/DACK-Asset-Audit-and-Sprite-Animator.md`](docs/DACK-Asset-Audit-and-Sprite-Animator.md)
+- Generative art wishlist and production workflow: [`docs/DACK-Generative-Art-Wishlist.md`](docs/DACK-Generative-Art-Wishlist.md)
+- Normative Pinball component vocabulary and art gate: [`docs/DACK-Pinball-Component-Catalog.md`](docs/DACK-Pinball-Component-Catalog.md)
 - Level Snapshot and package format: [`docs/DACK-Level-Snapshot-Format.md`](docs/DACK-Level-Snapshot-Format.md)
 - Object/player/enemy attribute model: [`docs/DACK-Object-Attribute-Model.md`](docs/DACK-Object-Attribute-Model.md)
 - Construction-kit inspiration and document-native guardrails: [`docs/DACK-Construction-Kit-Inspiration.md`](docs/DACK-Construction-Kit-Inspiration.md)

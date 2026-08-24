@@ -569,6 +569,13 @@ now share one stable-ID command coordinator. Audit records live under
 [`audits/`](audits/README.md); feature work resumes only for dependency chains
 whose required audits are Green.
 
+Live Desktop extraction now has a dedicated implementation-control sequence in
+[`DACK-Live-Desktop-Modularization-Plan.md`](DACK-Live-Desktop-Modularization-Plan.md).
+It preserves ADR-0016's independent presentation/interaction/semantic clocks,
+extracts lifecycle and refresh orchestration before adding Windows backends,
+and requires a dedicated overlay window plus geometry signals before any
+continuous pixel experiment.
+
 ## 11. Testing Strategy
 
 ### Pure unit tests

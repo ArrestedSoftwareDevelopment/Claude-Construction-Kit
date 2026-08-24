@@ -33,6 +33,7 @@ public sealed class DackSession
     public CommandHistory History { get; } = new();
     public SpriteStudioSession SpriteStudio { get; } = new();
     public PresentationSafetyService PresentationSafety { get; } = new();
+    public OverlaySessionCoordinator Overlay { get; }
     public LevelDocumentSession Level { get; } = new();
     public PlatformerRuntimeSession PlatformerRuntime { get; } = new();
     public long Revision => _revision;
@@ -40,6 +41,7 @@ public sealed class DackSession
 
     public DackSession()
     {
+        Overlay = new OverlaySessionCoordinator(PresentationSafety);
         Workspace.Changed += _ => Publish(DackSessionChange.Workspace);
         Play.Changed += _ => Publish(DackSessionChange.Play);
         Selection.Changed += _ => Publish(DackSessionChange.Selection);

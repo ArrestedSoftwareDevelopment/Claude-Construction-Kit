@@ -174,6 +174,7 @@ public partial class Main : Control
 	private ActorView _player = null!;
 	private EditableSpriteModel _initialModel = null!;
 	private PresentationSafetyService PresentationSafety => _session.PresentationSafety;
+	private OverlaySessionCoordinator OverlayLifecycle => _session.Overlay;
 	private bool _bossMode => PresentationSafety.BossActive;
 	private bool _desktopParked;
 	private bool _launchScreenActive = true;
@@ -239,7 +240,7 @@ public partial class Main : Control
 	private int _singleMonitorScreen;
 	private int _editorMonitorScreen;
 	private int _playfieldMonitorScreen;
-	private readonly DesktopOverlayHost _desktopOverlayHost = new();
+	private IOverlayWindowHost _desktopOverlayHost = null!;
 	private DesktopOverlaySurface? _desktopOverlaySurface;
 	private WindowsGlobalHotkeyService? _globalHotkeys;
 	private bool _desktopOverlayActive => PresentationSafety.OverlayActive;
@@ -326,6 +327,7 @@ public partial class Main : Control
 
 		_editorTheme = DackUiTheme.Create();
 		Theme = _editorTheme;
+		_desktopOverlayHost = new DesktopOverlayHost(GetWindow);
 		EnsureInputActions();
 		BuildInterface();
 		CreateActors();
@@ -343,7 +345,8 @@ public partial class Main : Control
 	{
 		ProcessGlobalHotkeys();
 		ProcessLiveSourceRefresh();
-		if (PresentationSafety.ShouldExpireInteraction(delta))
+		if (_overlayInteractionMode
+			&& OverlayLifecycle.TickInteraction(delta).State.InteractionSecondsRemaining <= 0)
 			EndOverlayInteraction("Interaction timed out; the live desktop is click-through again.");
 		_elapsed += delta;
 		_playfield.ElapsedSeconds = (float)_elapsed;
@@ -390,8 +393,9 @@ public partial class Main : Control
 
 	public override void _ExitTree()
 	{
-		if (_desktopOverlayHost.IsActive)
-			_desktopOverlayHost.Restore(GetWindow());
+		if (_desktopOverlayHost is { IsActive: true })
+			_desktopOverlayHost.Restore();
+		OverlayLifecycle.Shutdown();
 		_globalHotkeys?.Dispose();
 		_globalHotkeys = null;
 	}
@@ -7159,8 +7163,7 @@ public partial class Main : Control
 			return;
 		}
 
-		Window root = GetWindow();
-		if (!_desktopOverlayHost.TryEnter(root, 0, out string error))
+		if (!_desktopOverlayHost.TryEnter(0, out string error))
 		{
 			_inspectorText.Text = $"Live Overlay 0 was not started. {error}";
 			return;
@@ -7175,10 +7178,11 @@ public partial class Main : Control
 		_overlayWorkshopWasVisible = _snapshotWorkshop?.Visible == true;
 
 		_desktopOverlaySurface ??= CreateDesktopOverlaySurface();
+		OverlayWindowPlacement placement = _desktopOverlayHost.Placement;
 		_desktopOverlaySurface.ConfigureDesktop(
-			_desktopOverlayHost.ScreenPosition,
-			_desktopOverlayHost.ScreenSize,
-			_desktopOverlayHost.UsableScreenRect);
+			new Vector2I(placement.Bounds.X, placement.Bounds.Y),
+			new Vector2I(placement.Bounds.Width, placement.Bounds.Height),
+			new Rect2I(placement.UsableBounds.X, placement.UsableBounds.Y, placement.UsableBounds.Width, placement.UsableBounds.Height));
 		if (_playfield.TryCreateLiveTextSurfaceMap(out LiveTextSurfaceMap? liveTextMap))
 			_desktopOverlaySurface.BindTextSurfaceMap(liveTextMap);
 		else
@@ -7199,7 +7203,15 @@ public partial class Main : Control
 			_desktopOverlaySurface.Cat.TextAware = configuredCat.TextAware;
 		}
 
-		PresentationSafety.EnterOverlay();
+		OverlayTransition entered = OverlayLifecycle.EnterOverlay();
+		if (!entered.Accepted)
+		{
+			_desktopOverlaySurface.Suspended = true;
+			_desktopOverlaySurface.Visible = false;
+			_desktopOverlayHost.Restore();
+			_inspectorText.Text = $"Live Overlay 0 was not started. {entered.Reason}";
+			return;
+		}
 		_desktopParked = false;
 		_launchScreenActive = false;
 		_workspace.Visible = false;
@@ -7246,8 +7258,8 @@ public partial class Main : Control
 			_desktopOverlaySurface.Visible = false;
 		}
 
-		_desktopOverlayHost.Restore(GetWindow());
-		PresentationSafety.ExitOverlay(_overlayBossModeWasActive);
+		_desktopOverlayHost.Restore();
+		OverlayLifecycle.ExitOverlay(_overlayBossModeWasActive, status);
 		_launchScreenActive = _overlayLaunchWasActive;
 		_workspace.Visible = _overlayWorkspaceWasVisible;
 		_bossOverlay.Visible = _overlayBossWasVisible;
@@ -7285,7 +7297,7 @@ public partial class Main : Control
 		if (_overlayInteractionMode)
 			EndOverlayInteraction("Preparing a clean monitor capture.");
 		_desktopOverlaySurface.Suspended = true;
-		if (!PresentationSafety.TryBeginRefresh(2))
+		if (!OverlayLifecycle.BeginRefresh(2).Accepted)
 			return;
 		_inspectorText.Text = "Live Source refresh requested. DACK visuals are temporarily hidden; capturing monitor 0 once, then analyzing a candidate Snapshot.";
 		RefreshCockpitStatus();
@@ -7295,7 +7307,8 @@ public partial class Main : Control
 	{
 		if (!_liveRefreshInProgress)
 			return;
-		if (!PresentationSafety.AdvanceRefreshCaptureDelay())
+		OverlayTransition refreshDelay = OverlayLifecycle.AdvanceRefreshCaptureDelay(out bool captureDue);
+		if (!refreshDelay.Accepted || !captureDue)
 			return;
 		try
 		{
@@ -7326,7 +7339,7 @@ public partial class Main : Control
 		{
 			if (_desktopOverlaySurface is not null)
 				_desktopOverlaySurface.Suspended = false;
-			PresentationSafety.CancelRefresh("Snapshot refresh failed");
+			OverlayLifecycle.CancelRefresh("Snapshot refresh failed");
 			GD.PushError($"Live Source refresh failed: {exception}");
 			_inspectorText.Text = $"Live Source refresh failed safely: {exception.Message}. The previous Snapshot remains active.";
 		}
@@ -7337,12 +7350,12 @@ public partial class Main : Control
 		BeginOverlayInteraction();
 		if (!_overlayInteractionMode)
 		{
-			PresentationSafety.CancelRefresh("Snapshot candidate review unavailable");
+			OverlayLifecycle.CancelRefresh("Snapshot candidate review unavailable");
 			_inspectorText.Text = "The candidate was analyzed but could not be reviewed because Interaction Mode is unavailable. The previous Snapshot remains active.";
 			return;
 		}
 
-		PresentationSafety.ExtendInteraction(45.0);
+		OverlayLifecycle.ExtendInteraction(45.0);
 		AnalysisRevision analysis = candidate.Analysis;
 		_liveRefreshDialog = new ConfirmationDialog
 		{
@@ -7411,12 +7424,12 @@ public partial class Main : Control
 			dialog.QueueFree();
 		}
 		if (discardCandidate)
-			PresentationSafety.CancelRefresh("Snapshot candidate discarded");
+			OverlayLifecycle.CancelRefresh("Snapshot candidate discarded");
 	}
 
 	private void CancelLiveSourceRefresh()
 	{
-		PresentationSafety.CancelRefresh();
+		OverlayLifecycle.CancelRefresh();
 		CloseLiveRefreshDialog(discardCandidate: true);
 		if (_desktopOverlaySurface is not null && !_bossMode)
 			_desktopOverlaySurface.Suspended = false;
@@ -7443,11 +7456,11 @@ public partial class Main : Control
 			_inspectorText.Text = "Live interaction is unavailable because Ctrl+Alt+I could not be registered. Passive overlay remains safe.";
 			return;
 		}
-		if (_desktopOverlaySurface is null || !PresentationSafety.TryArmInteraction(OverlayInteractionTimeoutSeconds))
+		if (_desktopOverlaySurface is null || !OverlayLifecycle.ArmInteraction(OverlayInteractionTimeoutSeconds).Accepted)
 			return;
-		if (!_desktopOverlayHost.SetInteractionMode(GetWindow(), true))
+		if (!_desktopOverlayHost.SetInteractionMode(true))
 		{
-			PresentationSafety.ReleaseInteraction("Native desktop interaction could not be armed");
+			OverlayLifecycle.ReleaseInteraction("Native desktop interaction could not be armed");
 			return;
 		}
 		_overlayPreviousSelectedActor = _selectedActor;
@@ -7481,8 +7494,8 @@ public partial class Main : Control
 		}
 		if (_desktopOverlaySurface is not null)
 			_desktopOverlaySurface.InteractionMode = false;
-		_desktopOverlayHost.SetInteractionMode(GetWindow(), false);
-		PresentationSafety.ReleaseInteraction(status);
+		_desktopOverlayHost.SetInteractionMode(false);
+		OverlayLifecycle.ReleaseInteraction(status);
 		if (restoreSelection && _overlayPreviousSelectedActor is not null && _actors.Contains(_overlayPreviousSelectedActor))
 			SelectActor(_overlayPreviousSelectedActor);
 		_overlayPreviousSelectedActor = null;
@@ -7496,7 +7509,7 @@ public partial class Main : Control
 		if (!_overlayInteractionMode)
 			return;
 
-		PresentationSafety.ExtendInteraction(OverlayInteractionTimeoutSeconds);
+		OverlayLifecycle.ExtendInteraction(OverlayInteractionTimeoutSeconds);
 		InspectActor(cat);
 	}
 
@@ -7508,7 +7521,7 @@ public partial class Main : Control
 				CancelLiveSourceRefresh();
 			if (_overlayInteractionMode)
 				EndOverlayInteraction("Interaction released by Boss.");
-			PresentationSafety.SetBoss(!_bossMode);
+			OverlayLifecycle.SetBoss(!_bossMode);
 			if (_bossMode)
 				StopAllAudio();
 			if (_desktopOverlaySurface is not null)
@@ -7521,7 +7534,7 @@ public partial class Main : Control
 		}
 
 		DismissLaunchScreen();
-		PresentationSafety.SetBoss(!_bossMode);
+		OverlayLifecycle.SetBoss(!_bossMode);
 		if (_bossMode)
 			StopAllAudio();
 		_workspace.Visible = !_bossMode;

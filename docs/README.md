@@ -36,8 +36,10 @@ When implementation and target design differ, keep both statements but label the
 | Level/Snapshot/package serialization and coordinates | [Level Snapshot Format](DACK-Level-Snapshot-Format.md) | Object Attribute Model |
 | Card definition/instance/override/dependency resolution | [ADR-0014](adr/ADR-0014-card-definition-instance-and-dependency-contract.md) | Object Attribute Model and UI Redesign Inspector rules |
 | Object units and family-specific attributes | [Object Attribute Model](DACK-Object-Attribute-Model.md) | Card contract and toolkit notes |
+| Pinball physical/logical component vocabulary and art gate | [Pinball Component Catalog](DACK-Pinball-Component-Catalog.md) | Pinball/Overhead startup plan and Generative Art Wishlist |
 | Simulation clock, mode semantics, and physics authority | [ADR-0015](adr/ADR-0015-simulation-clock-and-physics-authority.md) | Optimization Plan and toolkit physics notes |
 | Transparent overlay, live input signals, and semantic-refresh separation | [ADR-0016](adr/ADR-0016-live-overlay-and-semantic-liveness-separation.md) | Live Desktop Overlay and Live Capture plans |
+| Live Desktop modularization order and implementation gates | [Live Desktop Modularization Plan](DACK-Live-Desktop-Modularization-Plan.md) | Research Report, ADR-0011, ADR-0016, and subsystem audit 17 |
 | Asset rights and shipping eligibility | [`dack/assets/ASSET_PROVENANCE.md`](../dack/assets/ASSET_PROVENANCE.md) | Asset intake/audit documents |
 | Consolidated creator acknowledgements | [`dack/assets/ASSET_CREDITS.md`](../dack/assets/ASSET_CREDITS.md) | Generated/reconciled from the same provenance records; includes required and courtesy credits |
 | Runnable controls, known limitations, smoke test | [`dack/README.md`](../dack/README.md) | Current source tree |
@@ -71,8 +73,10 @@ Every substantial future documentation pass should use these labels consistently
 | [`DACK-Sprite-Studio-Mini-App.md`](DACK-Sprite-Studio-Mini-App.md) | Character/asset authoring UX | Pick, slice, animate, bind, attack, effects, sounds, boxes |
 | [`DACK-Ambient-Toys-and-Desk-Pets.md`](DACK-Ambient-Toys-and-Desk-Pets.md) | Ambient actor and desk-pet contract | Non-demanding activity, document reactions, laser-pointer chase, performance, safety, and restricted-asset fallback |
 | [`DACK-Brickbat-Builder.md`](DACK-Brickbat-Builder.md) | Brickbat rules/builder contract | Three-ball state, targets, mutation, bonuses, laser, HUD |
+| [`DACK-Pinball-Component-Catalog.md`](DACK-Pinball-Component-Catalog.md) | Normative Pinball vocabulary and art-production gate | Physical parts, sensors, actuators, ball devices, rules, document semantics, shelf taxonomy, and component tiers |
 | [`DACK-Reassembly-and-Screen-Puzzle-Family.md`](DACK-Reassembly-and-Screen-Puzzle-Family.md) | Screen-as-piece puzzle family | Shared slice/slot model, Tile Swap, Sliding Numbers, and shape-placement effects |
 | [`DACK-Asset-Audit-and-Sprite-Animator.md`](DACK-Asset-Audit-and-Sprite-Animator.md) | Asset intake and importer plan | Provenance, source-specific import profiles, curated defaults |
+| [`DACK-Generative-Art-Wishlist.md`](DACK-Generative-Art-Wishlist.md) | Exploratory generative-art production inventory | DACK visual language, transparency-safe master workflows, model benchmark set, and prioritized asset families |
 | [`DACK-Kenney-All-in-One-Intake.md`](DACK-Kenney-All-in-One-Intake.md) | Kenney bundle intake and priority map | Audio-first curation, non-isometric queue, Sound Card contract, CC0 packaging policy |
 | [`DACK-Purchased-Asset-Intake-2026-08-11.md`](DACK-Purchased-Asset-Intake-2026-08-11.md) | Purchased-vault audit | PixelLevel generators, PixelMob animation schema, PixelItem grid fixture, alternate UI assets, and license boundaries |
 | [`DACK-New-Asset-Intake-2026-08-11.md`](DACK-New-Asset-Intake-2026-08-11.md) | New-vault intake and disposition | Urizen/cat grid fixtures, direct-ZIP Tiny RPG intake, Godot cache filtering, legal/export boundaries, and prioritized curation |
@@ -80,6 +84,7 @@ Every substantial future documentation pass should use these labels consistently
 | [`DACK-Document-Analysis-Fixture-Matrix.md`](DACK-Document-Analysis-Fixture-Matrix.md) | Screenshot/text/video analysis fixtures | Rectangle, icon, grid, background, OCR, mutation, and temporal test expectations |
 | [`DACK-Live-Capture-and-Understanding-Plan.md`](DACK-Live-Capture-and-Understanding-Plan.md) | Live Desktop and scene-understanding plan | Capture contracts, coordinate spaces, incremental updates, geometry/text passes, and safety gates |
 | [`DACK-Live-Desktop-Overlay-Pipeline.md`](DACK-Live-Desktop-Overlay-Pipeline.md) | True desktop-toy overlay plan | Transparent presentation, pointer/window signals, click-through input, semantic refresh separation, Boss safety, and LO-0 through LO-6 gates |
+| [`DACK-Live-Desktop-Modularization-Plan.md`](DACK-Live-Desktop-Modularization-Plan.md) | Active Live Desktop implementation-control plan | Behavior-preserving extraction, dedicated overlay window, coordinate/signal/provider seams, Windows hardware gates, and phased delivery |
 | [`DACK-Document-Geometry-and-Pagination-Plan.md`](DACK-Document-Geometry-and-Pagination-Plan.md) | Document-native transforms and page flow | Rotated/slanted text blocks, attached ladders and spawn routes, multi-page Word levels, scroll capture and reconciliation |
 | [`DACK-Level-Snapshot-Format.md`](DACK-Level-Snapshot-Format.md) | Level/package contract | Immutable baselines and analyses, authored level data, mutation variants, recovery, safe packs |
 | [`DACK-Object-Attribute-Model.md`](DACK-Object-Attribute-Model.md) | Shared object vocabulary | Cards, common attributes, actor/enemy/toolkit extensions |
@@ -93,7 +98,7 @@ These documents are design inventories. They help identify shared mechanics and 
 
 | Document | Scope |
 | --- | --- |
-| [`DACK-Pinball-and-Overhead-Combat-Startup.md`](DACK-Pinball-and-Overhead-Combat-Startup.md) | Pinball physics/parts and first overhead combat family |
+| [`DACK-Pinball-and-Overhead-Combat-Startup.md`](DACK-Pinball-and-Overhead-Combat-Startup.md) | Pinball behavior/physics and first overhead combat family; uses the normative Pinball Component Catalog |
 | [`DACK-Space-Air-Tank-Artillery-Concepts.md`](DACK-Space-Air-Tank-Artillery-Concepts.md) | Space, air, tank, artillery, harvesting, gravity, and invasion ideas |
 
 ## Architecture Decision Records

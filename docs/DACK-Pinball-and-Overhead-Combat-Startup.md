@@ -3,6 +3,7 @@
 - **Status:** Active domain blueprint; first Pinball and Overhead RAD slices exist
 - **Execution authority:** [DACK Optimization and Refactoring Plan](DACK-Optimization-and-Refactoring-Plan.md)
 - **Physics authority:** [ADR-0015](adr/ADR-0015-simulation-clock-and-physics-authority.md)
+- **Component vocabulary authority:** [DACK Pinball Component Catalog](DACK-Pinball-Component-Catalog.md)
 - **Scope:** Toolkit behavior, physics vocabulary, editor handles, and acceptance criteria—not a competing implementation schedule
 
 ## Why These Two Matter
@@ -104,6 +105,14 @@ produces a contained ball, a working launch lane, two correctly sloped flippers,
 bottom drain, at least one rebound target, and a playable first launch without the
 creator placing a physical part. Merely selecting Pinball leaves the level byte-for-
 byte unchanged and does not dirty the session.
+
+The same recipe contract supports themed **Table Recipe Cards**. A large COLLATE
+composition serves as the Card thumbnail and entry point: **Parts** opens a shelf
+filtered to the COLLATE family, while **Place Table** or dragging the cover onto
+the playfield previews a complete COLLATE table over the current source. Applying
+it creates individually editable component/rule Cards, not a flattened table
+image. See the [Pinball Component Catalog](DACK-Pinball-Component-Catalog.md#10-table-recipe-cards)
+for placement, replacement, refresh, and detach behavior.
 
 These can initially draw as clean debug shapes. The VerzatileDev pinball asset pack should enter through a batch prep/scaler before it becomes runtime art:
 

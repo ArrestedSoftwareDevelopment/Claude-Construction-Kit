@@ -43,11 +43,45 @@ describe observable behavior, the expected result, and the likely subsystem.
 
 - **Observed limitation:** Moving, resizing, or changing the live Godot window
   after the semantic map is bound can make surfaces disagree with the backdrop.
-- **Expected:** Until explicit refresh/rebinding is implemented, expose the map
-  identity, capture dimensions, origin, and alignment status clearly. Do not
-  imply that enabling text-aware movement performs live OCR.
+- **Expected:** Explicit **Refresh** is the supported synchronization boundary:
+  it recaptures and reanalyzes the desktop, then rebinds the cat to the new
+  frozen semantic map. Continue to expose map identity, capture dimensions,
+  origin, and alignment status clearly. Do not imply that enabling text-aware
+  movement performs continuous live OCR.
+- **Manual result:** Refresh has successfully reanalyzed a changed desktop and
+  adapted the cat to the replacement map. Continuous synchronization remains
+  deliberately out of scope for this mode.
 - **Area:** Live Overlay source binding and diagnostics.
 - **Status:** Known limitation.
+
+### CAT-004 — Text-aware routes cannot intentionally descend
+
+- **Observed:** The Desk Cat can reach a high text or UI surface but cannot
+  plan a route back down, leaving it stranded above lower pointer targets.
+- **Expected:** Route planning recognizes safe downward transitions: short
+  drops, walk-off edges, descending surface links, and—when an actor supports
+  it—climb-down actions. Fall tolerance and deliberate drop behavior should be
+  actor-policy settings rather than an accidental consequence of pursuit.
+- **Design guardrail:** A descent must target a known landing surface or an
+  explicitly permitted desktop floor. Do not solve this by making all empty
+  space universally walkable.
+- **Area:** `TextSurfaceRoutePlanner`, Desk Cat locomotion state machine, and
+  actor navigation capabilities.
+- **Status:** Open.
+
+### CAT-005 — Elevated pointer causes repetitive no-progress jumping
+
+- **Observed:** When the pointer remains above the cat, the cat repeatedly
+  jumps even when successive jumps do not improve its route or elevation.
+- **Expected:** Jump pursuit uses landing-aware hysteresis, a short cooldown,
+  and a progress test. After a failed or unreachable attempt, the cat should
+  pause, replan, choose another route, or resume an ambient behavior instead of
+  immediately repeating the same jump.
+- **Design note:** Preserve occasional eager leaps—the behavior is charming—
+  while preventing a held-high cursor from becoming a permanent jump command.
+- **Area:** Desk Cat pursuit policy, locomotion state machine, and
+  `TextSurfaceRoutePlanner` feedback.
+- **Status:** Open.
 
 ## Platformer / Spawning
 

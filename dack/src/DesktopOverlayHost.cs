@@ -7,8 +7,9 @@ namespace Dack;
 /// Applies and restores the native-window state used by Live Overlay 0.
 /// Mouse passthrough is deliberately enabled last and disabled first.
 /// </summary>
-public sealed class DesktopOverlayHost
+public sealed class DesktopOverlayHost : IOverlayWindowHost
 {
+    private readonly Func<Window> _rootProvider;
     private Window.ModeEnum _mode;
     private Vector2I _position;
     private Vector2I _size;
@@ -24,13 +25,23 @@ public sealed class DesktopOverlayHost
     private bool _active;
 
     public bool IsActive => _active;
+    public OverlayWindowPlacement Placement => new(
+        OverlayScreen,
+        new DesktopPixelRect(ScreenPosition.X, ScreenPosition.Y, ScreenSize.X, ScreenSize.Y),
+        new DesktopPixelRect(UsableScreenRect.Position.X, UsableScreenRect.Position.Y, UsableScreenRect.Size.X, UsableScreenRect.Size.Y));
     public int OverlayScreen { get; private set; }
     public Vector2I ScreenPosition { get; private set; }
     public Vector2I ScreenSize { get; private set; }
     public Rect2I UsableScreenRect { get; private set; }
 
-    public bool TryEnter(Window root, int requestedScreen, out string error)
+    public DesktopOverlayHost(Func<Window> rootProvider)
     {
+        _rootProvider = rootProvider ?? throw new ArgumentNullException(nameof(rootProvider));
+    }
+
+    public bool TryEnter(int requestedScreen, out string error)
+    {
+        Window root = _rootProvider();
         error = "";
         if (_active)
             return true;
@@ -85,13 +96,14 @@ public sealed class DesktopOverlayHost
         catch (Exception exception)
         {
             error = $"The desktop overlay could not be activated: {exception.Message}";
-            Restore(root);
+            Restore();
             return false;
         }
     }
 
-    public void Restore(Window root)
+    public void Restore()
     {
+        Window root = _rootProvider();
         // Fail safe: restore pointer access before doing anything else.
         root.MousePassthrough = false;
         if (!_snapshotTaken)
@@ -112,8 +124,9 @@ public sealed class DesktopOverlayHost
         _snapshotTaken = false;
     }
 
-    public bool SetInteractionMode(Window root, bool enabled)
+    public bool SetInteractionMode(bool enabled)
     {
+        Window root = _rootProvider();
         if (!_active)
             return false;
 

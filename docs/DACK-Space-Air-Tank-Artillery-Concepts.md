@@ -277,3 +277,26 @@ Possible shelf categories:
 - Text Magic: harvest word, protect word, explode word, spin word, black-hole word, forbidden word.
 
 The best version of this is still keyboard/mouse-first and office-user friendly: drag a thing, give it a few readable traits, press Play.
+
+## 10. Document Fleet visual and Card grammar
+
+The first DACK-generated Overhead art experiment establishes a shared visual
+family without collapsing the movement models into one actor type:
+
+| Actor | Document-native motif | Movement/Card stress test | Required anchors/facets |
+| --- | --- | --- | --- |
+| **Caret Interceptor** | Folded paper, carets, cursor geometry, registration marks | rotate/thrust/coast, local gravity, wrap/bounce, mining and combat | center pivot, nose, engine, left/right/center hardpoints, hull, radar radius |
+| **Correction Tank** | Typewriter/correction mechanism, paper feed, red correction turret | hull drive/reverse, independent mouse/AI turret aim, cover and ricochet | hull pivot, turret pivot, muzzle, tracks, hull collider, turret sprite, health/damage |
+| **Courier Plane** | Envelope wings, ink/pen fuselage, paperclip braces | forward-biased air movement, heading/bank, altitude lanes, delivery/runway goals | center pivot, nose, propeller, wing span, payload point, shadow/altitude offset |
+
+The base actor art remains clean and unarmed in presentation: thrust, propeller
+blur, muzzle flash, projectile, damage smoke, explosion, shadow, selection ring,
+radar, and cargo are bound Effect/Object Cards. This makes the same vehicle a
+player, enemy, escort, defender, courier, boss, or ambient desktop toy without
+regenerating its source image.
+
+The generated fixture is documented under
+`dack/assets/quarantine/generated/document-fleet-overhead-v0.1/`. It is not a
+runtime pack yet. Most importantly, the Correction Tank must become a composite
+actor with separately rotating hull and turret layers; admitting the flattened
+concept would bake an architectural limitation into the art.

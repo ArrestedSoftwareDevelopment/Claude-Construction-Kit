@@ -266,6 +266,15 @@ The shelf is where construction-kit identity lives. The shell stays consistent; 
 
 Repeated placement is intentional: every shelf click or card drop creates a new instance with its own identity. The same enemy, ladder, bumper, pickup, or projectile may appear many times. Initial editor placement uses a randomized, overlap-avoiding candidate within the native playfield, then remains fully draggable and saveable; no asset button is consumed after the first placement.
 
+Nested recipe Cards use the same catalog rather than a second launcher. Their
+large thumbnail acts as a cover with two compact actions: **Parts** filters/drills
+into the recipe's component family, and **Place** previews the complete recipe.
+Dragging the cover to the playfield invokes Place. Confirmation instantiates
+ordinary editable child Cards, preserves recipe provenance, and never hides a
+flattened collision model behind the cover image. Pinball Table Recipe Cards are
+the first reference implementation of this reusable pattern; actor kits,
+encounter recipes, puzzle layouts, and multi-level packs may use it later.
+
 Global categories:
 
 - Actors.

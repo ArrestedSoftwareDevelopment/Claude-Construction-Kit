@@ -2,7 +2,7 @@
 
 > Document status: Active asset-governance record
 >
-> Last reviewed: 2026-08-13
+> Last reviewed: 2026-08-23
 >
 > Release posture: Development-only until the public-release gate passes
 >
@@ -62,6 +62,8 @@ shelf download, or automatic bundling for that actor.
 | Asset family | Current tier | Notes |
 | --- | --- | --- |
 | DACK procedural stick figure and other clearly project-created fallback art | PUBLIC-BUILD / HUB-EXPORT | Redistributable default; keep project authorship recorded. |
+| DACK/OpenAI `COLLATE!` generated pinball experiments | Quarantine / not admitted | Project-directed generation on 2026-08-23 produced two false-checkerboard concepts and one chroma-matte bumper master plus local extraction candidates under `quarantine/generated/collate-pinball-v0.1/`. These are importer fixtures only until visual review, generation-rights metadata, derived-file hashes, Card geometry, and packaging capabilities are explicitly admitted. |
+| DACK/OpenAI `Document Fleet` Overhead experiments | Quarantine / not admitted | Three project-directed top-down actor concepts—Caret Interceptor, Correction Tank, and Courier Plane—were generated on 2026-08-23 under `quarantine/generated/document-fleet-overhead-v0.1/`. Original outputs contain painted checkerboards; chroma masters, border-connected alpha candidates, previews, hashes, and role notes are retained as importer fixtures. Runtime admission requires edge-spill tuning, actual-size tests, actor metadata, and a modular hull/turret tank source. |
 | 8-Bit Dungeon Tile Set Free curated PNG subset | PUBLIC-BUILD / HUB-EXPORT | CC0 record and admitted subset are present. |
 | OctoPyte Stickman Pack v0.1/v0.2 admitted sheets | PUBLIC-BUILD / HUB-EXPORT | CC BY 4.0; attribution is retained even though the paid-download terms say it is unnecessary. |
 | Kenney 50-file / 18-card audio library under `third_party/kenney-audio/` | PUBLIC-BUILD / HUB-EXPORT | Exact source/runtime hashes, seven pack notices, CC0 1.0 terms, transformations, semantic roles, and preview exclusions are retained. The creator approved the 18-card baseline; 16 high-repetition cards now have three source variants. |
