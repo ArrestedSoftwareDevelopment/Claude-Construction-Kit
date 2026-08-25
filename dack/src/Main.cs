@@ -177,10 +177,12 @@ public partial class Main : Control
 	private OverlaySessionCoordinator OverlayLifecycle => _session.Overlay;
 	private bool _bossMode => PresentationSafety.BossActive;
 	private bool _desktopParked;
+	private bool _applicationHasFocus = true;
 	private bool _launchScreenActive = true;
 	private double _launchScreenClock;
 	private double _elapsed;
 	private PlatformerRuntimeSession PlatformerRuntime => _session.PlatformerRuntime;
+	private OverheadRuntimeSession OverheadRuntime => _session.OverheadRuntime;
 	private Vector2 _playerPosition { get => PlatformerRuntime.Position; set => PlatformerRuntime.Position = value; }
 	private Vector2 _playerVelocity { get => PlatformerRuntime.Velocity; set => PlatformerRuntime.Velocity = value; }
 	private bool _playerOnGround { get => PlatformerRuntime.OnGround; set => PlatformerRuntime.OnGround = value; }
@@ -344,6 +346,7 @@ public partial class Main : Control
 	public override void _Process(double delta)
 	{
 		ProcessGlobalHotkeys();
+		UpdateCursorMode();
 		ProcessLiveSourceRefresh();
 		if (_overlayInteractionMode
 			&& OverlayLifecycle.TickInteraction(delta).State.InteractionSecondsRemaining <= 0)
@@ -393,11 +396,29 @@ public partial class Main : Control
 
 	public override void _ExitTree()
 	{
+		// Never leave the operating-system pointer hidden when DACK shuts down,
+		// even if shutdown begins from keyboard-only Play mode.
+		Input.MouseMode = Input.MouseModeEnum.Visible;
 		if (_desktopOverlayHost is { IsActive: true })
 			_desktopOverlayHost.Restore();
 		OverlayLifecycle.Shutdown();
 		_globalHotkeys?.Dispose();
 		_globalHotkeys = null;
+	}
+
+	public override void _Notification(int what)
+	{
+		if (what == NotificationApplicationFocusOut || what == NotificationWMWindowFocusOut)
+		{
+			_applicationHasFocus = false;
+			Input.MouseMode = Input.MouseModeEnum.Visible;
+		}
+		else if (what == NotificationApplicationFocusIn || what == NotificationWMWindowFocusIn)
+		{
+			_applicationHasFocus = true;
+			if (IsNodeReady())
+				UpdateCursorMode();
+		}
 	}
 
 	public override void _UnhandledKeyInput(InputEvent @event)
@@ -1871,6 +1892,15 @@ public partial class Main : Control
 			body.AddChild(CockpitHeading($"{PlaysetModeLabel(_playsetMode).ToUpperInvariant()} CONTRIBUTION"));
 			body.AddChild(CockpitNote(string.Join("  •  ", descriptors.Select(item => item.SectionTitle))));
 
+			if (workspace == DackWorkspaceId.Player && _playsetMode == PlaysetMode.Overhead)
+			{
+				body.AddChild(BuildOverheadMovementControls());
+				Button previewFleet = Button("Preview Generated Fleet");
+				previewFleet.TooltipText = "Open the Assets workspace. Generated candidates remain preview-only until admitted.";
+				previewFleet.Pressed += () => SelectCockpitTab("Assets");
+				body.AddChild(previewFleet);
+			}
+
 			if (workspace == DackWorkspaceId.Overview && _playsetMode == PlaysetMode.Reassembly)
 			{
 				Button tileSwap = Button("Tile Swap");
@@ -2646,7 +2676,7 @@ public partial class Main : Control
 
 		VBoxContainer player = FamilySectionBody();
 		player.AddChild(FamilyTabButton("Open Player Cards", "Player", "Choose a tank, car, ship, character, animal, insect, or glyph-derived player."));
-		player.AddChild(CockpitNote("Heading frames, inertia, thrust, steering, localized gravity, and input bindings live here."));
+		player.AddChild(BuildOverheadMovementControls());
 		shell.AddSection("Player", "vehicle/actor and movement", player);
 
 		VBoxContainer actors = FamilySectionBody();
@@ -2681,6 +2711,49 @@ public partial class Main : Control
 		shell.AddSection("Understand & Test", "navigation and perception diagnostics", understand);
 		return panel;
 	}
+
+	private Control BuildOverheadMovementControls()
+	{
+		VBoxContainer controls = new();
+		controls.AddThemeConstantOverride("separation", 5);
+		controls.AddChild(CockpitHeading("MOVEMENT MODEL"));
+		controls.AddChild(CockpitNote("One intent contract drives keyboard control, enemies, replay, and future autopilot."));
+		OptionButton movementPicker = new();
+		movementPicker.Name = "OverheadMovementPicker";
+		movementPicker.CustomMinimumSize = new Vector2(230, 36);
+		movementPicker.TooltipText = "Select how directional input becomes Overhead movement.";
+		foreach (OverheadMovementModel model in Enum.GetValues<OverheadMovementModel>())
+		{
+			if (model == OverheadMovementModel.Stationary)
+				continue;
+			movementPicker.AddItem(OverheadMovementLabel(model), (int)model);
+		}
+		for (int i = 0; i < movementPicker.ItemCount; i++)
+		{
+			if (movementPicker.GetItemId(i) == (int)OverheadRuntime.MovementModel)
+				movementPicker.Select(i);
+		}
+		movementPicker.ItemSelected += index =>
+		{
+			OverheadRuntime.MovementModel = (OverheadMovementModel)movementPicker.GetItemId((int)index);
+			_playerVelocity = Vector2.Zero;
+			RefreshMotionText();
+			_inspectorText.Text = $"Overhead movement: {OverheadMovementLabel(OverheadRuntime.MovementModel)}. The same intent/motor contract can drive players, enemies, replay, and autopilot.";
+		};
+		controls.AddChild(movementPicker);
+		controls.AddChild(CockpitNote("Free 8-Way: people/arcade craft  •  Tank: turn then drive  •  Hover: soft inertia  •  Forward Flight: always advancing  •  Thrust: Spacewar-style coasting"));
+		return controls;
+	}
+
+	private static string OverheadMovementLabel(OverheadMovementModel model) => model switch
+	{
+		OverheadMovementModel.FreeEightWay => "Free 8-Way",
+		OverheadMovementModel.TankSteer => "Tank Drive",
+		OverheadMovementModel.Hover => "Hover / Soft Inertia",
+		OverheadMovementModel.ForwardFlight => "Forward Flight",
+		OverheadMovementModel.RotateThrustCoast => "Thrust / Inertia",
+		_ => "Stationary"
+	};
 
 	private Control BuildSoundsPanel()
 	{
@@ -2897,6 +2970,7 @@ public partial class Main : Control
 			_inspectorText.Text = "Legacy asset catalog refreshed.\n\nThe visible shelf is built when the Cockpit opens; close/reopen the Cockpit after regenerating the catalog to rebuild the candidate buttons.";
 		};
 		library.AddChild(refresh);
+		library.AddChild(BuildGeneratedOverheadCandidatePreview());
 
 		AddLegacyBundleGroup(
 			library,
@@ -2939,6 +3013,74 @@ public partial class Main : Control
 
 		library.AddChild(CockpitNote("This panel reads quarantine metadata only. Promoting art into the playable runtime remains explicit, curated, and provenance-recorded."));
 		return panel;
+	}
+
+	private Control BuildGeneratedOverheadCandidatePreview()
+	{
+		(string Name, string Role, string Path)[] candidates =
+		[
+			("Caret Interceptor", "rotate / thrust / coast player candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.1/caret-interceptor-alpha-candidate-v2.png"),
+			("Correction Tank", "tank-steer player or defender candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.1/correction-tank-alpha-candidate-v2.png"),
+			("Courier Plane", "forward-flight delivery candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.1/courier-plane-alpha-candidate-v2.png"),
+			("Margin Rock", "asteroid / cover / resource candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/margin-rock-alpha-candidate.png"),
+			("Binder Barricade", "barrier / checkpoint candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/binder-barricade-alpha-candidate.png"),
+			("Redaction Drone", "hovering enemy / helper candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/redaction-drone-alpha-candidate.png"),
+			("Stapler Crawler", "ground vehicle / enemy candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/stapler-crawler-alpha-candidate.png"),
+			("Cursor Mine", "proximity hazard candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/cursor-mine-alpha-candidate.png"),
+			("Deadline Kaiju", "boss / spectacle candidate", "res://assets/quarantine/generated/document-fleet-overhead-v0.2/deadline-kaiju-alpha-candidate.png")
+		];
+
+		VBoxContainer root = new();
+		root.AddThemeConstantOverride("separation", 6);
+		root.AddChild(CockpitHeading("GENERATED FLEET CANDIDATES"));
+		root.AddChild(CockpitNote("Local visual intake only • not yet placeable • excluded from Git, builds, and exports until admission."));
+
+		OptionButton picker = new()
+		{
+			Name = "GeneratedFleetCandidatePicker",
+			CustomMinimumSize = new Vector2(250, 36)
+		};
+		foreach ((string name, _, _) in candidates)
+			picker.AddItem(name);
+		root.AddChild(picker);
+
+		PanelContainer stage = new()
+		{
+			CustomMinimumSize = new Vector2(0, 260),
+			ClipContents = true
+		};
+		stage.AddThemeStyleboxOverride("panel", DackUiTheme.Surface("#FFFFFF", "#AAB7C2", 7, 1));
+		MarginContainer stageMargin = Margins(8, 8, 8, 8);
+		stage.AddChild(stageMargin);
+		TextureRect preview = new()
+		{
+			ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+			StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+			MouseFilter = MouseFilterEnum.Ignore
+		};
+		stageMargin.AddChild(preview);
+		root.AddChild(stage);
+
+		Label status = CockpitNote("");
+		root.AddChild(status);
+
+		void ShowCandidate(int index)
+		{
+			index = Math.Clamp(index, 0, candidates.Length - 1);
+			(string name, string role, string path) = candidates[index];
+			if (!ResourceLoader.Exists(path))
+			{
+				preview.Texture = null;
+				status.Text = $"{name} • {role}\nLocal quarantine image is unavailable in this checkout.";
+				return;
+			}
+			preview.Texture = GD.Load<Texture2D>(path);
+			status.Text = $"{name} • {role}\nPreview only. Actual-size QA, pivots, collision, anchors, spill cleanup, Card metadata, and packaging review remain.";
+		}
+
+		picker.ItemSelected += index => ShowCandidate((int)index);
+		ShowCandidate(0);
+		return root;
 	}
 
 	private void AddLegacyBundleGroup(VBoxContainer library, string heading, Func<LegacyAssetBundle, bool> predicate, string intent, int limit = 6)
@@ -8232,6 +8374,11 @@ public partial class Main : Control
 
 			if (!_editorMode && _enemyAiEnabled)
 			{
+				if (_playsetMode == PlaysetMode.Overhead)
+				{
+					UpdateOverheadEnemy(actor, dt, i);
+					continue;
+				}
 				UpdateAmbientEnemyPresentation(actor, dt, i);
 				continue;
 			}
@@ -8296,6 +8443,16 @@ public partial class Main : Control
 	{
 		if (_player is null || _bossMode || _editorMode || _playsetMode != PlaysetMode.Overhead)
 			return;
+		PlatformerDeathPreviewResult deathPreview = PlatformerRuntime.AdvanceDeathPreview(delta);
+		if (deathPreview != PlatformerDeathPreviewResult.None)
+		{
+			_player.MotionState = ActorMotionState.Death;
+			_player.QueueRedraw();
+			if (deathPreview == PlatformerDeathPreviewResult.RespawnReady)
+				SnapPlayerToStart();
+			return;
+		}
+		PlatformerRuntime.AdvanceTimers(delta, includeDeathPreview: false);
 
 		float dt = (float)delta;
 		float motionUnit = Mathf.Max(_textUnitPixels, 10f);
@@ -8303,32 +8460,84 @@ public partial class Main : Control
 			Input.GetAxis("dack_left", "dack_right"),
 			Input.GetAxis("dack_up", "dack_down")
 		);
-
-		if (input.LengthSquared() > 1f)
-			input = input.Normalized();
-
-		float maxSpeed = motionUnit * 23f;
-		float acceleration = motionUnit * 88f;
-		float drag = motionUnit * 62f;
-
-		if (input.LengthSquared() > 0.001f)
-			_playerVelocity = _playerVelocity.MoveToward(input * maxSpeed, acceleration * dt);
-		else
-			_playerVelocity = _playerVelocity.MoveToward(Vector2.Zero, drag * dt);
-
-		_playerPosition += _playerVelocity * dt;
-		Rect2 bounds = _playfield.PlayBounds;
-		_playerPosition = new Vector2(
-			Mathf.Clamp(_playerPosition.X, bounds.Position.X, Mathf.Max(bounds.Position.X, bounds.End.X - _player.Size.X)),
-			Mathf.Clamp(_playerPosition.Y, bounds.Position.Y, Mathf.Max(bounds.Position.Y, bounds.End.Y - _player.Size.Y))
-		);
+		bool firePressed = Input.IsActionJustPressed("dack_shoot");
+		OverheadLocomotionResult motion = OverheadLocomotion.Step(
+			new OverheadIntent(input, input, firePressed),
+			new OverheadLocomotionContext(
+				_playerPosition,
+				_playerVelocity,
+				OverheadRuntime.Heading,
+				_player.Size,
+				_playfield.PlayBounds,
+				motionUnit,
+				OverheadMovementProfile.For(OverheadRuntime.MovementModel)),
+			dt);
+		_playerPosition = motion.Position;
+		_playerVelocity = motion.Velocity;
+		OverheadRuntime.Heading = motion.Heading;
 
 		_player.Position = _playerPosition;
-		_player.MotionState = _playerVelocity.LengthSquared() > motionUnit * motionUnit ? ActorMotionState.Run : ActorMotionState.Idle;
-		_player.DirectionFrameIndex = HeadingFrameForVector(_playerVelocity);
-		_player.FacingRight = _playerVelocity.X >= -0.01f;
+		_player.MotionState = motion.Moving ? ActorMotionState.Run : ActorMotionState.Idle;
+		_player.DirectionFrameIndex = motion.Moving ? HeadingFrameForVector(Vector2.Right.Rotated(motion.Heading) * 10f) : null;
+		_player.FacingRight = Mathf.Cos(motion.Heading) >= -0.01f;
 		_player.QueueRedraw();
+		if (firePressed && _gunEnabled)
+			FirePlayerShot(Vector2.Right.Rotated(motion.Heading));
+		UpdatePlayerShots(dt);
 		RefreshMotionText();
+	}
+
+	private void UpdateOverheadEnemy(ActorView actor, float dt, int index)
+	{
+		if (actor.HomePosition == Vector2.Zero)
+			actor.HomePosition = actor.Position;
+		float unit = Mathf.Max(_textUnitPixels, 10f);
+		OverheadActorProfile profile = OverheadProfileLibrary.ForEnemy(actor);
+		Vector2 velocity = _enemyVelocities.TryGetValue(actor, out Vector2 existing) ? existing : Vector2.Zero;
+		float heading = velocity.LengthSquared() > 0.01f ? velocity.Angle() : (actor.FacingRight ? 0f : Mathf.Pi);
+		OverheadIntent planned = OverheadIntentPlanner.Plan(new OverheadIntentContext(
+			actor.Position,
+			actor.HomePosition,
+			_playerPosition + _player.Size * 0.5f,
+			heading,
+			unit,
+			actor.AiMode,
+			profile.Perception,
+			index));
+		OverheadIntent vehicleIntent = ConvertWorldIntentForMovement(planned, heading, profile.Movement.Model);
+		OverheadLocomotionResult motion = OverheadLocomotion.Step(
+			vehicleIntent,
+			new OverheadLocomotionContext(actor.Position, velocity, heading, actor.Size, _playfield.PlayBounds, unit, profile.Movement),
+			dt);
+		actor.Position = motion.Position;
+		actor.MotionState = motion.Moving ? ActorMotionState.Run : ActorMotionState.Idle;
+		actor.DirectionFrameIndex = motion.Moving ? HeadingFrameForVector(Vector2.Right.Rotated(motion.Heading) * 10f) : null;
+		actor.FacingRight = Mathf.Cos(motion.Heading) >= 0f;
+		actor.AnimationClock += dt;
+		actor.QueueRedraw();
+		_enemyVelocities[actor] = motion.Velocity;
+		if (_enemyProjectilesEnabled && profile.Weapon is not null && planned.FirePressed)
+		{
+			float timer = _enemyShotTimers.TryGetValue(actor, out float existingTimer) ? existingTimer - dt : 0.35f + index * 0.12f;
+			if (timer <= 0f)
+			{
+				FireEnemyShot(actor);
+				timer = profile.Weapon.Value.Normalized().CooldownSeconds + (index % 3) * 0.12f;
+			}
+			_enemyShotTimers[actor] = timer;
+		}
+	}
+
+	private static OverheadIntent ConvertWorldIntentForMovement(OverheadIntent intent, float heading, OverheadMovementModel model)
+	{
+		if (model is not (OverheadMovementModel.TankSteer or OverheadMovementModel.ForwardFlight or OverheadMovementModel.RotateThrustCoast))
+			return intent;
+		if (intent.Move.LengthSquared() < 0.001f)
+			return intent with { Move = Vector2.Zero };
+		float angleError = Mathf.Wrap(intent.Move.Angle() - heading, -Mathf.Pi, Mathf.Pi);
+		float turn = Mathf.Clamp(angleError / Mathf.Max(0.1f, Mathf.Pi * 0.45f), -1f, 1f);
+		float throttle = Mathf.Abs(angleError) < Mathf.Pi * 0.7f ? -1f : 0f;
+		return intent with { Move = new Vector2(turn, throttle) };
 	}
 
 	private static int? HeadingFrameForVector(Vector2 velocity)
@@ -8477,15 +8686,17 @@ public partial class Main : Control
 
 	private void FirePlayerShot()
 	{
+		FirePlayerShot(_player.FacingRight ? Vector2.Right : Vector2.Left);
+	}
+
+	private void FirePlayerShot(Vector2 requestedDirection)
+	{
 		const int maxPlayerShots = 4;
 		if (_playerShots.Count >= maxPlayerShots)
 			return;
 
-		Vector2 direction = _player.FacingRight ? Vector2.Right : Vector2.Left;
-		Vector2 origin = _playerPosition + new Vector2(
-			_player.FacingRight ? _player.Size.X + 2f : -2f,
-			_player.Size.Y * 0.42f
-		);
+		Vector2 direction = requestedDirection.LengthSquared() > 0.001f ? requestedDirection.Normalized() : Vector2.Right;
+		Vector2 origin = _playerPosition + _player.Size * 0.5f + direction * (Mathf.Max(_player.Size.X, _player.Size.Y) * 0.52f + 2f);
 		float shotSpeed = Mathf.Max(_textUnitPixels * 44f, 300f);
 
 		_playerShots.Add(new PlayerShot(origin, direction * shotSpeed, 1.35f));
@@ -8953,7 +9164,7 @@ public partial class Main : Control
 		if (origin.DistanceTo(target) > maxRange)
 			return;
 
-		bool tracksPlayer = EnemyTracksPlayer(enemy);
+		bool tracksPlayer = _playsetMode == PlaysetMode.Overhead || EnemyTracksPlayer(enemy);
 		if (tracksPlayer && IsPlayerInsideEnemyRadar(enemy))
 			enemy.FacingRight = target.X > origin.X;
 
@@ -9673,11 +9884,34 @@ public partial class Main : Control
 	private void UpdateCursorMode()
 	{
 		bool gameplayPointer = !_editorMode && PlaysetRequestsGameplayPointer();
-		Input.MouseMode = _bossMode
-			|| _editorMode
-			|| gameplayPointer
+		PointerVisibilityContext context = new(
+			_applicationHasFocus,
+			_bossMode,
+			_editorMode,
+			_launchScreenActive || (_launchScreen is not null && _launchScreen.Visible),
+			_desktopParked,
+			HasInteractivePointerSurface(),
+			_desktopOverlayActive && _overlayInteractionMode,
+			gameplayPointer);
+		Input.MouseModeEnum desired = PointerVisibilityPolicy.ShouldShow(context)
 			? Input.MouseModeEnum.Visible
 			: Input.MouseModeEnum.Hidden;
+		if (Input.MouseMode != desired)
+			Input.MouseMode = desired;
+	}
+
+	private bool HasInteractivePointerSurface()
+	{
+		bool rootVisible = _workspace is not null && _workspace.Visible;
+		bool cockpitVisible = _cockpit is not null
+			&& _cockpit.Visible
+			&& (rootVisible || _cockpitWindow is { Visible: true });
+		return cockpitVisible
+			|| _floatingInspector is { Visible: true }
+			|| _sidebar is { Visible: true }
+			|| _snapshotWorkshop is { Visible: true }
+			|| _liveRefreshDialog is { Visible: true }
+			|| _catBehaviorPopup is { Visible: true };
 	}
 
 	private bool PlaysetRequestsGameplayPointer()
@@ -9709,6 +9943,8 @@ public partial class Main : Control
 
 		_player.Position = _playerPosition;
 		_playerVelocity = Vector2.Zero;
+		if (_playsetMode == PlaysetMode.Overhead)
+			OverheadRuntime.ResetHeading();
 		_playerOnGround = true;
 		_rollingBarrelStates.Clear();
 		_playfield.ClearRollingBarrelRuntimeCenters();
@@ -10142,7 +10378,7 @@ public partial class Main : Control
 		if (_floatingInspector is not null)
 			_floatingInspector.Visible = false;
 		SyncEditorModeToScene();
-		Input.MouseMode = Input.MouseModeEnum.Visible;
+		UpdateCursorMode();
 	}
 
 	private void CloseSnapshotWorkshop()
@@ -10152,7 +10388,7 @@ public partial class Main : Control
 		if (_cockpit is not null)
 			_cockpit.Visible = true;
 		SyncEditorModeToScene();
-		Input.MouseMode = Input.MouseModeEnum.Visible;
+		UpdateCursorMode();
 		RefreshCockpitStatus();
 	}
 

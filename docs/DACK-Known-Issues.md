@@ -4,6 +4,27 @@ This is the short operational bug list for reproducible RAD defects. Broader
 design work remains in the architecture and toolkit plans; entries here should
 describe observable behavior, the expected result, and the likely subsystem.
 
+## Interface / Pointer Safety
+
+### POINTER-001 — Pointer can remain hidden after leaving keyboard Play
+
+- **Observed:** The Windows pointer was lost twice across Play/Edit-oriented
+  operations and did not return with the visible interface.
+- **Cause:** Pointer authority considered the Play/Edit flag but not the actual
+  interactive surface. Esc could expose the Cockpit during Play and Return to
+  Desktop could expose the parked/launch surface while still inheriting Play's
+  hidden pointer. Snapshot Workshop also wrote mouse mode outside that policy.
+- **Expected:** Only focused, unobstructed, keyboard-driven gameplay may hide
+  the pointer. Build, Cockpit, Inspector, Sprite Studio, Snapshot Workshop,
+  dialogs, launch/parked state, Boss safety, pointer-driven playsets, Live
+  Overlay interaction, focus loss, and shutdown force it visible.
+- **Fix:** Added one fail-visible `PointerVisibilityPolicy`, removed Workshop's
+  independent assignments, reconciled the desired mode each frame, and added
+  focus-loss/shutdown emergency restoration plus deterministic policy fixtures.
+- **Area:** Global presentation/input ownership.
+- **Status:** Fixed in working tree; awaiting manual Play → Esc/Cockpit → Edit →
+  Play and Return to Desktop verification.
+
 ## Ambient / Desk Cat
 
 ### CAT-001 — Chase locomotion does not visibly use the Run sequence

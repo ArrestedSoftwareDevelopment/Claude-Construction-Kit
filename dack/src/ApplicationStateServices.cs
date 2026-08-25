@@ -36,6 +36,7 @@ public sealed class DackSession
     public OverlaySessionCoordinator Overlay { get; }
     public LevelDocumentSession Level { get; } = new();
     public PlatformerRuntimeSession PlatformerRuntime { get; } = new();
+    public OverheadRuntimeSession OverheadRuntime { get; } = new();
     public long Revision => _revision;
     public event Action<DackSessionChanged>? Changed;
 
@@ -50,6 +51,7 @@ public sealed class DackSession
         PresentationSafety.Changed += _ => Publish(DackSessionChange.PresentationSafety);
         Level.Changed += _ => Publish(DackSessionChange.LevelDocument);
         PlatformerRuntime.ProgressChanged += _ => Publish(DackSessionChange.RuntimeTelemetry);
+        OverheadRuntime.Changed += _ => Publish(DackSessionChange.RuntimeTelemetry);
     }
 
     public void Execute(IWorkspaceCommand command, bool marksWorkspaceDirty = true)

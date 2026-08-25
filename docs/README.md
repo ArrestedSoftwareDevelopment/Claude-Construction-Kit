@@ -37,6 +37,7 @@ When implementation and target design differ, keep both statements but label the
 | Card definition/instance/override/dependency resolution | [ADR-0014](adr/ADR-0014-card-definition-instance-and-dependency-contract.md) | Object Attribute Model and UI Redesign Inspector rules |
 | Object units and family-specific attributes | [Object Attribute Model](DACK-Object-Attribute-Model.md) | Card contract and toolkit notes |
 | Pinball physical/logical component vocabulary and art gate | [Pinball Component Catalog](DACK-Pinball-Component-Catalog.md) | Pinball/Overhead startup plan and Generative Art Wishlist |
+| Overhead actors, vehicles, terrain, hazards, bosses, shelf taxonomy, and first logic slice | [Overhead Asset Library](DACK-Overhead-Asset-Library.md) | Space/Air/Tank concepts and Pinball/Overhead startup plan |
 | Simulation clock, mode semantics, and physics authority | [ADR-0015](adr/ADR-0015-simulation-clock-and-physics-authority.md) | Optimization Plan and toolkit physics notes |
 | Transparent overlay, live input signals, and semantic-refresh separation | [ADR-0016](adr/ADR-0016-live-overlay-and-semantic-liveness-separation.md) | Live Desktop Overlay and Live Capture plans |
 | Live Desktop modularization order and implementation gates | [Live Desktop Modularization Plan](DACK-Live-Desktop-Modularization-Plan.md) | Research Report, ADR-0011, ADR-0016, and subsystem audit 17 |
@@ -77,6 +78,7 @@ Every substantial future documentation pass should use these labels consistently
 | [`DACK-Reassembly-and-Screen-Puzzle-Family.md`](DACK-Reassembly-and-Screen-Puzzle-Family.md) | Screen-as-piece puzzle family | Shared slice/slot model, Tile Swap, Sliding Numbers, and shape-placement effects |
 | [`DACK-Asset-Audit-and-Sprite-Animator.md`](DACK-Asset-Audit-and-Sprite-Animator.md) | Asset intake and importer plan | Provenance, source-specific import profiles, curated defaults |
 | [`DACK-Generative-Art-Wishlist.md`](DACK-Generative-Art-Wishlist.md) | Exploratory generative-art production inventory | DACK visual language, transparency-safe master workflows, model benchmark set, and prioritized asset families |
+| [`DACK-Generated-Asset-Intake-Runbook.md`](DACK-Generated-Asset-Intake-Runbook.md) | Active generated-art handoff and admission procedure | Parallel OpenArt batches, source preservation, matte extraction, diagnostics, metadata, smoke tests, provenance, and packaging gates |
 | [`DACK-Kenney-All-in-One-Intake.md`](DACK-Kenney-All-in-One-Intake.md) | Kenney bundle intake and priority map | Audio-first curation, non-isometric queue, Sound Card contract, CC0 packaging policy |
 | [`DACK-Purchased-Asset-Intake-2026-08-11.md`](DACK-Purchased-Asset-Intake-2026-08-11.md) | Purchased-vault audit | PixelLevel generators, PixelMob animation schema, PixelItem grid fixture, alternate UI assets, and license boundaries |
 | [`DACK-New-Asset-Intake-2026-08-11.md`](DACK-New-Asset-Intake-2026-08-11.md) | New-vault intake and disposition | Urizen/cat grid fixtures, direct-ZIP Tiny RPG intake, Godot cache filtering, legal/export boundaries, and prioritized curation |

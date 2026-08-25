@@ -280,6 +280,10 @@ The best version of this is still keyboard/mouse-first and office-user friendly:
 
 ## 10. Document Fleet visual and Card grammar
 
+The broader asset, shelf, and component inventory now lives in
+[`DACK-Overhead-Asset-Library.md`](DACK-Overhead-Asset-Library.md). This section
+retains the first three-actor visual grammar and its specific intake findings.
+
 The first DACK-generated Overhead art experiment establishes a shared visual
 family without collapsing the movement models into one actor type:
 

@@ -25,6 +25,8 @@ public static class FoundationFixtureAudit
         AuditSeededMaze();
         AuditTextSurfaceRoutes();
         AuditPlatformerLocomotion();
+        AuditOverheadProfilesAndLocomotion();
+        AuditPointerVisibilityPolicy();
         AuditGroundEnemyIntent();
         AuditPlatformerRuntimeSession();
         AuditPlatformerWorldQuery();
@@ -33,7 +35,7 @@ public static class FoundationFixtureAudit
         AuditSessionStateSeams();
         AuditWorkspaceRegistry();
         AuditScreenPuzzleBoard();
-        GD.Print("FOUNDATION FIXTURE AUDIT PASS: sprite grid, animation sequence/events, seeded maze, text-surface routes, platformer locomotion/enemy intent/runtime/world query/spawning, level persistence, session/history, presentation safety, workspace registry, screen-reassembly puzzles");
+        GD.Print("FOUNDATION FIXTURE AUDIT PASS: sprite grid, animation sequence/events, seeded maze, text-surface routes, platformer locomotion/enemy intent/runtime/world query/spawning, overhead profiles/locomotion/perception/intent, fail-visible pointer policy, level persistence, session/history, presentation safety, workspace registry, screen-reassembly puzzles");
     }
 
     private static void AuditNineteenCellStrip()
@@ -199,6 +201,104 @@ public static class FoundationFixtureAudit
             1f / 60f);
         Require(enemyClimb.IsClimbing && enemyClimb.Velocity.Y < 0, "Ground-enemy intent could not use the shared ladder locomotion.");
         Require(Mathf.IsEqualApprox(enemyClimb.Velocity.X, -52f), "Ground-enemy direct patrol tuning was not preserved by shared locomotion.");
+    }
+
+    private static void AuditOverheadProfilesAndLocomotion()
+    {
+        Rect2 bounds = new(0, 0, 800, 600);
+        OverheadLocomotionContext freeContext = new(
+            new Vector2(100, 100),
+            Vector2.Zero,
+            0f,
+            new Vector2(24, 24),
+            bounds,
+            10f,
+            OverheadMovementProfile.FreeEightWay);
+        OverheadLocomotionResult free = OverheadLocomotion.Step(
+            new OverheadIntent(Vector2.Right, Vector2.Right, false),
+            freeContext,
+            0.1f);
+        Require(free.Position.X > freeContext.Position.X && free.Velocity.X > 0f, "Free 8-way Overhead intent did not move right.");
+
+        OverheadLocomotionResult tankTurn = OverheadLocomotion.Step(
+            new OverheadIntent(new Vector2(1f, -1f), Vector2.Right, false),
+            freeContext with { Profile = OverheadMovementProfile.Tank },
+            0.2f);
+        Require(tankTurn.Heading > 0f && tankTurn.Velocity.LengthSquared() > 0f, "Tank steering did not turn and drive independently.");
+
+        OverheadLocomotionContext thrustContext = freeContext with
+        {
+            Velocity = new Vector2(80f, 0f),
+            Profile = OverheadMovementProfile.Thrust
+        };
+        OverheadLocomotionResult coast = OverheadLocomotion.Step(
+            new OverheadIntent(Vector2.Zero, Vector2.Right, false),
+            thrustContext,
+            0.1f);
+        Require(coast.Position.X > thrustContext.Position.X && coast.Velocity.X > 70f, "Thrust / inertia motion failed to coast without input.");
+
+        OverheadPerceptionProfile cone = new(OverheadPerceptionMode.ViewCone, 20f, Mathf.Pi * 0.5f);
+        Require(cone.CanPerceive(Vector2.Zero, 0f, new Vector2(100f, 0f), 10f), "View-cone perception missed a target directly ahead.");
+        Require(!cone.CanPerceive(Vector2.Zero, 0f, new Vector2(-100f, 0f), 10f), "View-cone perception saw directly behind itself.");
+
+        OverheadIntent chase = OverheadIntentPlanner.Plan(new OverheadIntentContext(
+            Vector2.Zero,
+            Vector2.Zero,
+            new Vector2(100f, 0f),
+            0f,
+            10f,
+            ActorAiMode.TrackPlayer,
+            new OverheadPerceptionProfile(OverheadPerceptionMode.Radar, 20f, Mathf.Tau),
+            0));
+        OverheadIntent flee = OverheadIntentPlanner.Plan(new OverheadIntentContext(
+            Vector2.Zero,
+            Vector2.Zero,
+            new Vector2(100f, 0f),
+            0f,
+            10f,
+            ActorAiMode.Flee,
+            new OverheadPerceptionProfile(OverheadPerceptionMode.Radar, 20f, Mathf.Tau),
+            0));
+        Require(chase.Move.X > 0f && flee.Move.X < 0f, "Track and flee AI did not produce opposing reusable intents.");
+
+        OverheadActorProfile ground = OverheadProfileLibrary.Player(OverheadMovementModel.TankSteer);
+        OverheadActorProfile air = ground with { Altitude = OverheadAltitude.LowAir };
+        Require(!ground.CanPhysicallyCollideWith(air), "Ground and low-air altitude layers collided without an explicit cross-layer rule.");
+        Require(air.CanPhysicallyCollideWith(air), "Actors on the same altitude layer did not collide.");
+
+        OverheadSpawnProfile normalizedSpawn = new OverheadSpawnProfile(0.1f, 99, 0).Normalized();
+        Require(normalizedSpawn.IntervalSeconds == 1f && normalizedSpawn.BurstSize == 10 && normalizedSpawn.MaximumActive == 1,
+            "Overhead spawn limits escaped their designer-safe 1-10 bounds.");
+
+        OverheadRuntimeSession runtime = new();
+        int changed = 0;
+        runtime.Changed += _ => changed++;
+        runtime.MovementModel = OverheadMovementModel.RotateThrustCoast;
+        runtime.Heading = 1.25f;
+        Require(runtime.Snapshot().MovementModel == OverheadMovementModel.RotateThrustCoast && Mathf.IsEqualApprox(runtime.Snapshot().Heading, 1.25f) && changed == 1,
+            "Overhead runtime state did not retain its selected movement profile and transient heading.");
+    }
+
+    private static void AuditPointerVisibilityPolicy()
+    {
+        PointerVisibilityContext keyboardPlay = new(
+            ApplicationFocused: true,
+            BossActive: false,
+            EditorMode: false,
+            LaunchActive: false,
+            DesktopParked: false,
+            InteractiveSurfaceVisible: false,
+            DesktopOverlayInteraction: false,
+            GameplayPointerRequested: false);
+        Require(!PointerVisibilityPolicy.ShouldShow(keyboardPlay), "Unobstructed keyboard gameplay did not hide the pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { EditorMode = true }), "Build mode did not restore the pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { InteractiveSurfaceVisible = true }), "A Play-mode cockpit/dialog did not restore the pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { LaunchActive = true }), "The launch surface inherited Play's hidden pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { DesktopParked = true }), "Desktop parking inherited Play's hidden pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { DesktopOverlayInteraction = true }), "Live Overlay interaction did not expose the pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { GameplayPointerRequested = true }), "A pointer-driven playset did not expose the pointer.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { ApplicationFocused = false }), "Focus loss did not fail visibly.");
+        Require(PointerVisibilityPolicy.ShouldShow(keyboardPlay with { BossActive = true }), "Boss safety did not restore the pointer.");
     }
 
     private static void AuditGroundEnemyIntent()

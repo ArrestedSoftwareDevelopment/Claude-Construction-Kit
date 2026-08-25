@@ -7,6 +7,10 @@
 - **Priority rule:** The document, desktop, and its typography remain the star.
   Generated art should reveal, react to, or transform that material—not cover
   it with a conventional game background.
+- **Intake procedure:** Use
+  [`DACK-Generated-Asset-Intake-Runbook.md`](DACK-Generated-Asset-Intake-Runbook.md)
+  for parallel OpenArt handoff, alpha verification, quarantine, diagnostics,
+  metadata, smoke testing, provenance, and admission.
 
 This is intentionally a wishlist, not a delivery schedule. OpenArt and similar
 services provide many specialized models, so DACK should use a small benchmark
@@ -110,6 +114,17 @@ For each test, compare the provider mask to the local border-connected chroma
 candidate using edge fringe, lost foreground, stray background, alpha bounds,
 content bounds, and actual-size 48/64/96 px previews. A provider win changes the
 preferred authoring workflow; the local extractor remains the offline fallback.
+
+**OpenArt probe, 2026-08-23/24:** the current Suite Change Background route did
+not pass this gate. Given the 1254 px Caret Interceptor false-checkerboard
+master and an explicit alpha-only preservation prompt, it spent 40 credits and
+returned a 1024 px `Format24bppRgb` PNG whose corner alpha was 255 and whose
+checkerboard remained painted into the pixels. The legacy Remove Background
+editor did expose the advertised dedicated segmentation action and completed a
+background-detection pass, but its PNG export did not reach the automated
+download channel, so no alpha claim can be made for that result. The local v2
+border-connected chroma candidates therefore remain preferred. Any future
+provider test must pass one actor before batch processing the other two.
 
 ### Animation rule
 
@@ -416,6 +431,18 @@ candidate, and a light/dark preview under
 `dack/assets/quarantine/generated/document-fleet-overhead-v0.1/`. The visual
 direction is promising, but the remaining green fringe and flattened tank
 turret make this an importer/architecture fixture rather than admitted art.
+The first OpenArt comparison is retained beside it as a negative regression
+fixture; it proves why file-level alpha inspection must precede visual approval.
+
+**Second generation fixture (2026-08-24):** the Document Fleet starter library
+adds Margin Rock, Binder Barricade, Redaction Drone, Stapler Crawler, Cursor
+Mine, and Deadline Kaiju under
+`dack/assets/quarantine/generated/document-fleet-overhead-v0.2/`. Deliberate
+green-matte masters produced more controllable alpha than false transparency.
+The batch exposed enclosed matte islands inside loops and multipart silhouettes,
+so the extractor gained an opt-in interior-matte pass while retaining safe
+border-only behavior by default. The visual and architecture catalog is
+[`DACK-Overhead-Asset-Library.md`](DACK-Overhead-Asset-Library.md).
 
 ### 9.2 Snake and maze
 

@@ -18,7 +18,9 @@ param(
     [double] $Tolerance = 105,
 
     [ValidateRange(0, 255)]
-    [double] $Feather = 42
+    [double] $Feather = 42,
+
+    [switch] $IncludeInteriorMatte
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,7 +68,8 @@ namespace DackTools
             byte keyGreen,
             byte keyBlue,
             double tolerance,
-            double feather)
+            double feather,
+            bool includeInteriorMatte)
         {
             using var source = new Bitmap(inputPath);
             int width = source.Width;
@@ -130,6 +133,28 @@ namespace DackTools
                     keyRed, keyGreen, keyBlue, toleranceSquared);
                 TryVisit(x, y + 1, width, height, pixels, stride, visited, queue, ref tail,
                     keyRed, keyGreen, keyBlue, toleranceSquared);
+            }
+
+            // Controlled chroma masters may contain matte islands completely
+            // enclosed by the subject (paperclip loops, wheel wells, gaps
+            // between limbs). Border flood-fill intentionally preserves those
+            // by default. The opt-in pass is safe only when the intake recipe
+            // explicitly forbids the key color inside the subject.
+            if (includeInteriorMatte)
+            {
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        int index = y * width + x;
+                        if (visited[index] == 0 && Matches(
+                            pixels, stride, x, y,
+                            keyRed, keyGreen, keyBlue, toleranceSquared))
+                        {
+                            visited[index] = 1;
+                        }
+                    }
+                }
             }
 
             double hardDistance = Math.Max(0.0, tolerance - feather);
@@ -251,7 +276,8 @@ $result = [DackTools.GeneratedMatteExtractor]::Extract(
     [byte] $KeyGreen,
     [byte] $KeyBlue,
     $Tolerance,
-    $Feather)
+    $Feather,
+    [bool] $IncludeInteriorMatte)
 
 [pscustomobject]@{
     Input = $source
